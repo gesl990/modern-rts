@@ -1,0 +1,35 @@
+name: RtsGame
+options:
+  bundleIdPrefix: com.ironfrontier
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    PRODUCT_NAME: IronFrontier
+    SWIFT_VERSION: "5.9"
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+targets:
+  RtsGame:
+    type: application
+    platform: iOS
+    sources:
+      - path: RtsGame
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ironfrontier.rts
+        INFOPLIST_FILE: RtsGame/Info.plist
+        OTHER_LDFLAGS: "$(inherited) -force_load ../target/aarch64-apple-ios/debug/librts_game.a"
+        LIBRARY_SEARCH_PATHS:
+          - ../target/aarch64-apple-ios/debug
+    preBuildScripts:
+      - name: Build Rust static library
+        script: |
+          cd "$SRCROOT/.."
+          cargo build --target aarch64-apple-ios --lib
+        basedOnDependencyAnalysis: false
+    dependencies:
+      - sdk: CoreAudio.framework
+      - sdk: AudioToolbox.framework
+      - sdk: Metal.framework
+      - sdk: QuartzCore.framework
+      - sdk: UIKit.framework

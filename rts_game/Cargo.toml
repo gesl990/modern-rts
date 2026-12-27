@@ -1,0 +1,20 @@
+[package]
+name = "rts_game"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "rts_game"
+crate-type = ["staticlib", "cdylib", "rlib"]
+path = "src/lib.rs"
+
+[[bin]]
+name = "rts_game"
+path = "src/main.rs"
+
+[dependencies]
+bevy = { version = "0.20", features = ["bevy_audio", "wav"] }
+fixed = "1"
+
+[profile.dev.package."*"]
+opt-level = 3
