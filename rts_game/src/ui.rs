@@ -1,18 +1,24 @@
 //! Menu, HUD, camera, input and world overlays.
 
+use bevy::app::AppExit;
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::render::view::Msaa;
 use bevy::ui_widgets::{Activate, Button};
-use bevy::window::PrimaryWindow;
+use bevy::window::{MonitorSelection, PrimaryWindow, VideoModeSelection, WindowMode};
 use fixed::types::I32F32;
 
 use crate::game::{
     nearest_open_cell, placement_valid, Actor, Battlefield, Building, Cmd, Economy, Effects,
-    Factions, GameClock, GameCommands, GamePhase, GameResult, GameSettings, Health, MoveGoal,
-    Occupancy, Pos, Queues, Selected, Sfx, SfxQueue, Team,
+    Factions, GameClock, GamePhase, GameResult, GameSettings, Health, LocalCmds,
+    LocalTeam, Occupancy, Pos, Queues, Selected, Sfx, SfxQueue, Team, UnitId,
 };
 use crate::model::*;
+use crate::net::{self, NetSession, NetStatus};
+use crate::settings::{
+    save_settings, Difficulty, DisplayMode, GameSpeed, Quality, ServerMode, RESOLUTIONS,
+};
 
 const LEFT_PANEL_W: f32 = 292.0;
 const RIGHT_PANEL_W: f32 = 356.0;
@@ -29,13 +35,32 @@ pub struct UiState {
     pub drag_start_screen: Option<Vec2>,
     pub drag_start_world: Option<Vec2>,
     pub dragging: bool,
+    pub address_focus: bool,
+}
+
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MenuPage {
+    #[default]
+    Title,
+    Server,
+    Game,
+    Display,
 }
 
 #[derive(Component, Clone, Copy, Debug)]
 pub enum UiAction {
+    OpenPage(MenuPage),
+    StartGame,
+    QuitGame,
+    SelectServerMode(ServerMode),
+    SelectDifficulty(Difficulty),
     SelectMap(usize),
     SelectFaction(Faction),
-    StartGame,
+    SelectSpeed(GameSpeed),
+    SelectDisplayMode(DisplayMode),
+    SelectResolution(usize),
+    SelectQuality(Quality),
+    FocusAddress,
     DeploySelected,
     PickBuilding(BuildingKind),
     Train(UnitKind),
@@ -57,15 +82,23 @@ struct HudSelectionText;
 struct HudNoticeText;
 #[derive(Component)]
 struct HudQueueText;
+#[derive(Component)]
+struct MenuSummaryText;
+#[derive(Component)]
+struct MenuStatusText;
+#[derive(Component)]
+struct MenuDetailText;
+#[derive(Component)]
+struct AddressText;
 
 pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<UiState>()
+            .init_resource::<MenuPage>()
             .add_systems(Startup, spawn_camera)
-            .add_systems(OnEnter(GamePhase::MainMenu), (reset_camera, spawn_menu))
-            .add_systems(OnExit(GamePhase::MainMenu), cleanup_menu)
+            .add_systems(OnEnter(GamePhase::MainMenu), (reset_camera, reset_menu_page))
             .add_systems(
                 OnEnter(GamePhase::Playing),
                 (reset_camera, spawn_hud, reset_ui_state),
@@ -74,6 +107,7 @@ impl Plugin for UiPlugin {
             .add_systems(OnEnter(GamePhase::GameOver), spawn_game_over)
             .add_systems(OnExit(GamePhase::GameOver), cleanup_game_over)
             .add_observer(on_button_activate)
+            .add_systems(Update, apply_display_settings)
             .add_systems(
                 Update,
                 camera_pan_zoom.run_if(in_state(GamePhase::Playing)),
@@ -86,7 +120,15 @@ impl Plugin for UiPlugin {
             )
             .add_systems(
                 Update,
-                update_menu_highlights.run_if(in_state(GamePhase::MainMenu)),
+                (
+                    menu_page_system,
+                    menu_address_input,
+                    menu_escape,
+                    update_menu_texts,
+                    update_menu_highlights,
+                )
+                    .chain()
+                    .run_if(in_state(GamePhase::MainMenu)),
             );
     }
 }
@@ -98,6 +140,7 @@ impl Plugin for UiPlugin {
 fn spawn_camera(mut commands: Commands) {
     commands.spawn((
         Camera2d,
+        Msaa::Sample2,
         Projection::Orthographic(OrthographicProjection {
             scale: 1.0 / 15.0,
             ..OrthographicProjection::default_2d()
@@ -154,6 +197,38 @@ fn camera_pan_zoom(
 }
 
 // ---------------------------------------------------------------------------
+// Display settings
+// ---------------------------------------------------------------------------
+
+fn apply_display_settings(
+    settings: Res<GameSettings>,
+    mut window: Single<&mut Window, With<PrimaryWindow>>,
+    mut cam: Query<&mut Msaa, With<Camera2d>>,
+) {
+    if !settings.is_changed() {
+        return;
+    }
+    let (w, h) = settings.resolution();
+    match settings.display_mode {
+        DisplayMode::Windowed => {
+            window.mode = WindowMode::Windowed;
+            window.resolution.set(w as f32, h as f32);
+        }
+        DisplayMode::Fullscreen => {
+            window.mode = WindowMode::Fullscreen(MonitorSelection::Primary, VideoModeSelection::Current);
+            window.resolution.set(w as f32, h as f32);
+        }
+        DisplayMode::Borderless => {
+            window.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Primary);
+        }
+    }
+    let samples = settings.quality.msaa_samples();
+    for mut msaa in &mut cam {
+        *msaa = Msaa::from_samples(samples);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // UI construction helpers
 // ---------------------------------------------------------------------------
 
@@ -194,40 +269,369 @@ fn title_text(text: &str, size: f32, color: Color) -> impl Bundle {
     )
 }
 
+fn option_button(label: impl Into<String>, action: UiAction, width: f32, height: f32) -> impl Bundle {
+    (
+        Button,
+        Hovered::default(),
+        action,
+        Node {
+            width: px(width),
+            height: px(height),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(2)),
+            ..default()
+        },
+        BackgroundColor(Color::srgb(0.04, 0.08, 0.12)),
+        BorderColor::all(Color::srgb(0.16, 0.34, 0.42)),
+        children![(
+            Text::new(label.into()),
+            TextFont {
+                font_size: FontSize::Px(14.0),
+                ..default()
+            },
+            TextColor(Color::srgb(0.84, 0.93, 0.97)),
+        )],
+    )
+}
+
+fn menu_button(label: &str, sub: &str, action: UiAction, width: f32, height: f32) -> impl Bundle {
+    (
+        Button,
+        Hovered::default(),
+        action,
+        Node {
+            width: px(width),
+            height: px(height),
+            flex_direction: FlexDirection::Column,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border: UiRect::all(px(2)),
+            row_gap: px(2),
+            ..default()
+        },
+        BackgroundColor(Color::srgb(0.04, 0.08, 0.12)),
+        BorderColor::all(Color::srgb(0.16, 0.34, 0.42)),
+        children![
+            (
+                Text::new(label.to_string()),
+                TextFont {
+                    font_size: FontSize::Px(21.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.86, 0.95, 0.98)),
+            ),
+            (
+                Text::new(sub.to_string()),
+                TextFont {
+                    font_size: FontSize::Px(11.5),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.52, 0.66, 0.72)),
+            ),
+        ],
+    )
+}
+
+fn back_button() -> impl Bundle {
+    option_button("BACK", UiAction::OpenPage(MenuPage::Title), 200.0, 42.0)
+}
+
 // ---------------------------------------------------------------------------
-// Main menu
+// Main menu pages
 // ---------------------------------------------------------------------------
 
-fn spawn_menu(mut commands: Commands) {
-    commands
+fn reset_menu_page(mut page: ResMut<MenuPage>, mut ui: ResMut<UiState>) {
+    *page = MenuPage::Title;
+    ui.address_focus = false;
+}
+
+fn menu_page_system(
+    mut commands: Commands,
+    page: Res<MenuPage>,
+    existing: Query<Entity, With<MenuUi>>,
+) {
+    if !page.is_changed() {
+        return;
+    }
+    for entity in &existing {
+        commands.entity(entity).despawn();
+    }
+    spawn_menu_page(&mut commands, *page);
+}
+
+fn spawn_menu_page(commands: &mut Commands, page: MenuPage) {
+    let root = commands
         .spawn((
             Node {
                 width: percent(100),
                 height: percent(100),
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
-                padding: UiRect::all(px(22)),
-                row_gap: px(10),
+                padding: UiRect::all(px(14)),
+                row_gap: px(8),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.015, 0.028, 0.045, 0.97)),
             MenuUi,
         ))
-        .with_children(|root| {
-            root.spawn(title_text(
-                "IRON FRONTIER: UNMANNED ERA",
-                46.0,
-                Color::srgb(0.35, 0.88, 1.0),
+        .id();
+    commands.entity(root).with_children(|root| {
+        root.spawn(title_text(
+            "IRON FRONTIER: UNMANNED ERA",
+            34.0,
+            Color::srgb(0.35, 0.88, 1.0),
+        ));
+        let subtitle = match page {
+            MenuPage::Title => "ORIGINAL MODERN RTS  |  TWO ASYMMETRIC FACTIONS  |  FOUR THEATERS",
+            MenuPage::Server => "SERVER SETTINGS  |  SINGLE PLAYER OR LAN MULTIPLAYER",
+            MenuPage::Game => "GAME SETTINGS  |  DIFFICULTY, THEATER, FACTION, GAME SPEED",
+            MenuPage::Display => "DISPLAY SETTINGS  |  WINDOW MODE, RESOLUTION, RENDER QUALITY",
+        };
+        root.spawn(title_text(subtitle, 14.0, Color::srgb(0.55, 0.72, 0.80)));
+    });
+    match page {
+        MenuPage::Title => spawn_title_page(commands, root),
+        MenuPage::Server => spawn_server_page(commands, root),
+        MenuPage::Game => spawn_game_page(commands, root),
+        MenuPage::Display => spawn_display_page(commands, root),
+    }
+    spawn_menu_footer(commands, root);
+}
+
+fn spawn_menu_footer(commands: &mut Commands, root: Entity) {
+    commands.entity(root).with_children(|root| {
+        root.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: px(8),
+                left: px(0),
+                width: percent(100),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: px(3),
+                ..default()
+            },
+            children![
+                (
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Px(12.5),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.62, 0.74, 0.80)),
+                    MenuSummaryText,
+                ),
+                (
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Px(13.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(1.0, 0.84, 0.42)),
+                    MenuStatusText,
+                ),
+            ],
+        ));
+    });
+}
+
+fn spawn_title_page(commands: &mut Commands, root: Entity) {
+    commands.entity(root).with_children(|root| {
+        root.spawn(Node {
+            margin: UiRect::top(px(26)),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(12),
+            ..default()
+        })
+        .with_children(|col| {
+            col.spawn(menu_button(
+                "START GAME",
+                "Launch immediately with the saved configuration",
+                UiAction::StartGame,
+                520.0,
+                66.0,
             ));
-            root.spawn(title_text(
-                "ORIGINAL MODERN RTS  |  TWO ASYMMETRIC FACTIONS  |  FOUR THEATERS",
-                15.0,
-                Color::srgb(0.55, 0.72, 0.80),
+            col.spawn(menu_button(
+                "SERVER SETTINGS",
+                "Single player or LAN multiplayer",
+                UiAction::OpenPage(MenuPage::Server),
+                520.0,
+                66.0,
             ));
-            root.spawn(Node {
-                margin: UiRect::top(px(8)),
+            col.spawn(menu_button(
+                "GAME SETTINGS",
+                "Difficulty, map selection, faction, game speed",
+                UiAction::OpenPage(MenuPage::Game),
+                520.0,
+                66.0,
+            ));
+            col.spawn(menu_button(
+                "DISPLAY SETTINGS",
+                "Fullscreen or windowed, resolution, render quality",
+                UiAction::OpenPage(MenuPage::Display),
+                520.0,
+                66.0,
+            ));
+            col.spawn(option_button("QUIT", UiAction::QuitGame, 200.0, 38.0));
+        });
+        root.spawn((
+            Node {
+                margin: UiRect::top(px(6)),
+                width: px(1040),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            children![(
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(13.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.68, 0.80, 0.86)),
+                MenuDetailText,
+            )],
+        ));
+    });
+}
+
+fn spawn_server_page(commands: &mut Commands, root: Entity) {
+    commands.entity(root).with_children(|root| {
+        root.spawn(Node {
+            margin: UiRect::top(px(8)),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(8),
+            ..default()
+        })
+        .with_children(|col| {
+            for mode in ServerMode::ALL {
+                col.spawn((
+                    Button,
+                    Hovered::default(),
+                    UiAction::SelectServerMode(mode),
+                    Node {
+                        width: px(1080),
+                        height: px(72),
+                        flex_direction: FlexDirection::Column,
+                        justify_content: JustifyContent::Center,
+                        padding: UiRect::horizontal(px(16)),
+                        row_gap: px(4),
+                        border: UiRect::all(px(2)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.04, 0.08, 0.12)),
+                    BorderColor::all(Color::srgb(0.16, 0.34, 0.42)),
+                ))
+                .with_children(|card| {
+                    card.spawn(title_text(mode.name(), 20.0, Color::srgb(0.86, 0.95, 0.98)));
+                    card.spawn((
+                        Text::new(mode.description().to_string()),
+                        TextFont {
+                            font_size: FontSize::Px(12.5),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.70, 0.80, 0.85)),
+                        Node {
+                            width: px(1030),
+                            ..default()
+                        },
+                    ));
+                });
+            }
+            col.spawn(Node {
                 flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
                 column_gap: px(12),
+                margin: UiRect::top(px(4)),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn(title_text("HOST ADDRESS (JOIN)", 14.0, Color::srgb(0.55, 0.72, 0.80)));
+                row.spawn((
+                    Button,
+                    Hovered::default(),
+                    UiAction::FocusAddress,
+                    Node {
+                        width: px(260),
+                        height: px(40),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        border: UiRect::all(px(2)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.04, 0.08, 0.12)),
+                    BorderColor::all(Color::srgb(0.16, 0.34, 0.42)),
+                    children![(
+                        Text::new(""),
+                        TextFont {
+                            font_size: FontSize::Px(16.0),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.86, 0.95, 0.98)),
+                        AddressText,
+                    )],
+                ));
+                row.spawn(title_text(
+                    "click to edit, type digits and dots, Backspace deletes",
+                    12.0,
+                    Color::srgb(0.50, 0.62, 0.68),
+                ));
+            });
+            col.spawn(title_text(
+                "TCP PORT 47600  |  the host must allow the port through the firewall; both players use the same port",
+                12.5,
+                Color::srgb(0.50, 0.62, 0.68),
+            ));
+            col.spawn((
+                Node {
+                    margin: UiRect::top(px(4)),
+                    width: px(1040),
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                children![(
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Px(13.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.68, 0.80, 0.86)),
+                    MenuDetailText,
+                )],
+            ));
+            col.spawn(back_button());
+        });
+    });
+}
+
+fn spawn_game_page(commands: &mut Commands, root: Entity) {
+    commands.entity(root).with_children(|root| {
+        root.spawn(Node {
+            margin: UiRect::top(px(4)),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(8),
+            ..default()
+        })
+        .with_children(|col| {
+            col.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: px(10),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn(title_text("DIFFICULTY", 14.0, Color::srgb(0.55, 0.72, 0.80)));
+                for d in Difficulty::ALL {
+                    row.spawn(option_button(d.name(), UiAction::SelectDifficulty(d), 150.0, 38.0));
+                }
+            });
+
+            col.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                column_gap: px(10),
                 ..default()
             })
             .with_children(|row| {
@@ -237,53 +641,44 @@ fn spawn_menu(mut commands: Commands) {
                         Hovered::default(),
                         UiAction::SelectMap(index),
                         Node {
-                            width: px(292),
-                            height: px(214),
+                            width: px(272),
+                            height: px(158),
                             flex_direction: FlexDirection::Column,
-                            padding: UiRect::all(px(12)),
-                            row_gap: px(6),
+                            padding: UiRect::all(px(10)),
+                            row_gap: px(4),
                             border: UiRect::all(px(2)),
                             ..default()
                         },
-                        BackgroundColor(Color::srgb(0.04, 0.07, 0.10)),
-                        BorderColor::all(Color::srgb(0.15, 0.30, 0.40)),
+                        BackgroundColor(Color::srgb(0.04, 0.08, 0.12)),
+                        BorderColor::all(Color::srgb(0.16, 0.34, 0.42)),
                     ))
                     .with_children(|card| {
-                        card.spawn(title_text(
-                            map.name,
-                            22.0,
-                            Color::srgb(0.95, 0.85, 0.50),
-                        ));
-                        card.spawn(title_text(
-                            map.subtitle,
-                            14.0,
-                            Color::srgb(0.50, 0.85, 0.95),
-                        ));
+                        card.spawn(title_text(map.name, 19.0, Color::srgb(0.95, 0.85, 0.50)));
+                        card.spawn(title_text(map.subtitle, 12.5, Color::srgb(0.50, 0.85, 0.95)));
                         card.spawn((
                             Text::new(map.description.to_string()),
                             TextFont {
-                                font_size: FontSize::Px(12.5),
+                                font_size: FontSize::Px(11.5),
                                 ..default()
                             },
                             TextColor(Color::srgb(0.72, 0.80, 0.84)),
                             Node {
-                                width: px(266),
+                                width: px(250),
                                 ..default()
                             },
                         ));
                         card.spawn(title_text(
-                            "72 x 40  |  4 orefields  |  click to select",
-                            12.0,
+                            "72 x 40  |  4 orefields",
+                            11.0,
                             Color::srgb(0.50, 0.62, 0.68),
                         ));
                     });
                 }
             });
 
-            root.spawn(Node {
+            col.spawn(Node {
                 flex_direction: FlexDirection::Row,
-                column_gap: px(14),
-                margin: UiRect::top(px(4)),
+                column_gap: px(12),
                 ..default()
             })
             .with_children(|row| {
@@ -293,28 +688,28 @@ fn spawn_menu(mut commands: Commands) {
                         Hovered::default(),
                         UiAction::SelectFaction(faction),
                         Node {
-                            width: px(590),
-                            height: px(124),
+                            width: px(560),
+                            height: px(88),
                             flex_direction: FlexDirection::Column,
-                            padding: UiRect::all(px(12)),
-                            row_gap: px(5),
+                            padding: UiRect::all(px(10)),
+                            row_gap: px(3),
                             border: UiRect::all(px(2)),
                             ..default()
                         },
-                        BackgroundColor(Color::srgb(0.04, 0.07, 0.10)),
-                        BorderColor::all(Color::srgb(0.15, 0.30, 0.40)),
+                        BackgroundColor(Color::srgb(0.04, 0.08, 0.12)),
+                        BorderColor::all(Color::srgb(0.16, 0.34, 0.42)),
                     ))
                     .with_children(|card| {
-                        card.spawn(title_text(faction.name(), 21.0, faction.color()));
+                        card.spawn(title_text(faction.name(), 18.0, faction.color()));
                         card.spawn((
                             Text::new(faction.description().to_string()),
                             TextFont {
-                                font_size: FontSize::Px(13.0),
+                                font_size: FontSize::Px(11.5),
                                 ..default()
                             },
                             TextColor(Color::srgb(0.75, 0.82, 0.86)),
                             Node {
-                                width: px(560),
+                                width: px(536),
                                 ..default()
                             },
                         ));
@@ -322,76 +717,257 @@ fn spawn_menu(mut commands: Commands) {
                 }
             });
 
-            root.spawn((
-                Button,
-                Hovered::default(),
-                UiAction::StartGame,
+            col.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: px(10),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn(title_text("GAME SPEED", 14.0, Color::srgb(0.55, 0.72, 0.80)));
+                for speed in GameSpeed::ALL {
+                    row.spawn(option_button(speed.name(), UiAction::SelectSpeed(speed), 110.0, 38.0));
+                }
+            });
+
+            col.spawn((
                 Node {
-                    margin: UiRect::top(px(6)),
-                    width: px(360),
-                    height: px(56),
+                    width: px(1040),
                     justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    border: UiRect::all(px(2)),
                     ..default()
                 },
-                BackgroundColor(Color::srgb(0.05, 0.18, 0.22)),
-                BorderColor::all(Color::srgb(0.35, 0.88, 1.0)),
                 children![(
-                    Text::new("DEPLOY TO BATTLE"),
+                    Text::new(""),
                     TextFont {
-                        font_size: FontSize::Px(24.0),
+                        font_size: FontSize::Px(13.0),
                         ..default()
                     },
-                    TextColor(Color::srgb(0.85, 0.96, 1.0)),
+                    TextColor(Color::srgb(0.68, 0.80, 0.86)),
+                    MenuDetailText,
                 )],
             ));
-
-            root.spawn(title_text(
-                "Select a theater and a faction. Build a base from your MCV, gather ore, produce modern unmanned forces and destroy the enemy command post.",
-                13.0,
-                Color::srgb(0.62, 0.72, 0.78),
-            ));
-            root.spawn(title_text(
-                "LMB select / box select  |  RMB move or attack  |  WASD pan  |  Wheel zoom  |  Space deploy MCV  |  Esc cancel / deselect",
-                12.0,
-                Color::srgb(0.46, 0.56, 0.62),
-            ));
+            col.spawn(back_button());
         });
+    });
 }
 
-fn update_menu_highlights(
-    settings: Res<GameSettings>,
-    mut buttons: Query<(&UiAction, &mut BackgroundColor, &mut BorderColor)>,
+fn spawn_display_page(commands: &mut Commands, root: Entity) {
+    commands.entity(root).with_children(|root| {
+        root.spawn(Node {
+            margin: UiRect::top(px(18)),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(16),
+            ..default()
+        })
+        .with_children(|col| {
+            col.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: px(12),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn(title_text("WINDOW MODE", 14.0, Color::srgb(0.55, 0.72, 0.80)));
+                for mode in DisplayMode::ALL {
+                    row.spawn(option_button(
+                        mode.name(),
+                        UiAction::SelectDisplayMode(mode),
+                        180.0,
+                        42.0,
+                    ));
+                }
+            });
+            col.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: px(12),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn(title_text("RESOLUTION", 14.0, Color::srgb(0.55, 0.72, 0.80)));
+                for (index, (w, h)) in RESOLUTIONS.iter().enumerate() {
+                    row.spawn(option_button(
+                        format!("{w} x {h}"),
+                        UiAction::SelectResolution(index),
+                        150.0,
+                        42.0,
+                    ));
+                }
+            });
+            col.spawn(Node {
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: px(12),
+                ..default()
+            })
+            .with_children(|row| {
+                row.spawn(title_text("RENDER QUALITY", 14.0, Color::srgb(0.55, 0.72, 0.80)));
+                for q in Quality::ALL {
+                    row.spawn(option_button(q.name(), UiAction::SelectQuality(q), 150.0, 42.0));
+                }
+            });
+            col.spawn((
+                Node {
+                    width: px(1040),
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                children![(
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Px(13.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.68, 0.80, 0.86)),
+                    MenuDetailText,
+                )],
+            ));
+            col.spawn(back_button());
+        });
+    });
+}
+
+fn menu_address_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut settings: ResMut<GameSettings>,
+    ui: Res<UiState>,
 ) {
-    for (action, mut background, mut border) in &mut buttons {
-        match action {
-            UiAction::SelectMap(index) => {
-                if *index == settings.map_index {
-                    *background = BackgroundColor(Color::srgb(0.06, 0.14, 0.18));
-                    *border = BorderColor::all(Color::srgb(0.40, 0.90, 1.0));
-                } else {
-                    *background = BackgroundColor(Color::srgb(0.04, 0.07, 0.10));
-                    *border = BorderColor::all(Color::srgb(0.15, 0.30, 0.40));
-                }
+    if !ui.address_focus {
+        return;
+    }
+    const DIGITS: [(KeyCode, char); 10] = [
+        (KeyCode::Digit0, '0'),
+        (KeyCode::Digit1, '1'),
+        (KeyCode::Digit2, '2'),
+        (KeyCode::Digit3, '3'),
+        (KeyCode::Digit4, '4'),
+        (KeyCode::Digit5, '5'),
+        (KeyCode::Digit6, '6'),
+        (KeyCode::Digit7, '7'),
+        (KeyCode::Digit8, '8'),
+        (KeyCode::Digit9, '9'),
+    ];
+    let mut addr = settings.lan_address.clone();
+    let mut changed = false;
+    for (key, ch) in DIGITS {
+        if keys.just_pressed(key) && addr.len() < 15 {
+            addr.push(ch);
+            changed = true;
+        }
+    }
+    if keys.just_pressed(KeyCode::Period) && addr.len() < 15 {
+        addr.push('.');
+        changed = true;
+    }
+    if keys.just_pressed(KeyCode::Backspace) {
+        addr.pop();
+        changed = true;
+    }
+    if changed {
+        settings.lan_address = addr;
+        save_settings(&settings);
+    }
+}
+
+fn menu_escape(keys: Res<ButtonInput<KeyCode>>, mut page: ResMut<MenuPage>, mut ui: ResMut<UiState>) {
+    if !keys.just_pressed(KeyCode::Escape) {
+        return;
+    }
+    if ui.address_focus {
+        ui.address_focus = false;
+        return;
+    }
+    if *page != MenuPage::Title {
+        *page = MenuPage::Title;
+    }
+}
+
+fn update_menu_texts(
+    settings: Res<GameSettings>,
+    page: Res<MenuPage>,
+    ui: Res<UiState>,
+    net_status: Res<NetStatus>,
+    mut texts: Query<(
+        &mut Text,
+        Option<&MenuSummaryText>,
+        Option<&MenuStatusText>,
+        Option<&MenuDetailText>,
+        Option<&AddressText>,
+    )>,
+) {
+    let detail = match *page {
+        MenuPage::Title => {
+            "START GAME launches a match with the saved configuration below. Esc returns to this page from any sub-menu."
+                .to_string()
+        }
+        MenuPage::Server => settings.server_mode.description().to_string(),
+        MenuPage::Game => format!(
+            "{}  |  {}",
+            settings.difficulty.description(),
+            match settings.player_faction {
+                Faction::BlueShield => "BLUE SHIELD: orbital uplink +20% weapon range while command post, power and compute are online.",
+                Faction::RedForge => "RED FORGE: salvage converts destroyed enemies into credits, structures +15% HP, command post autocannon.",
             }
-            UiAction::SelectFaction(faction) => {
-                if *faction == settings.player_faction {
-                    *background = BackgroundColor(Color::srgb(0.07, 0.12, 0.16));
-                    *border = BorderColor::all(faction.color());
-                } else {
-                    *background = BackgroundColor(Color::srgb(0.04, 0.07, 0.10));
-                    *border = BorderColor::all(Color::srgb(0.15, 0.30, 0.40));
-                }
-            }
-            _ => {}
+        ),
+        MenuPage::Display => format!(
+            "{}  {}",
+            settings.display_mode.description(),
+            settings.quality.description()
+        ),
+    };
+    let address = if ui.address_focus {
+        format!("{}_", settings.lan_address)
+    } else {
+        settings.lan_address.clone()
+    };
+    let status = if net_status.0.is_empty() {
+        "LMB select  |  Esc back".to_string()
+    } else {
+        net_status.0.clone()
+    };
+    let summary = settings.summary();
+    for (mut text, summary_mark, status_mark, detail_mark, address_mark) in &mut texts {
+        if summary_mark.is_some() {
+            **text = summary.clone();
+        }
+        if status_mark.is_some() {
+            **text = status.clone();
+        }
+        if detail_mark.is_some() {
+            **text = detail.clone();
+        }
+        if address_mark.is_some() {
+            **text = address.clone();
         }
     }
 }
 
-fn cleanup_menu(mut commands: Commands, entities: Query<Entity, With<MenuUi>>) {
-    for entity in &entities {
-        commands.entity(entity).despawn();
+fn update_menu_highlights(
+    settings: Res<GameSettings>,
+    ui: Res<UiState>,
+    mut buttons: Query<(&UiAction, &mut BackgroundColor, &mut BorderColor)>,
+) {
+    for (action, mut background, mut border) in &mut buttons {
+        let selected = match *action {
+            UiAction::SelectServerMode(mode) => settings.server_mode == mode,
+            UiAction::SelectDifficulty(d) => settings.difficulty == d,
+            UiAction::SelectMap(index) => settings.map_index == index,
+            UiAction::SelectFaction(faction) => settings.player_faction == faction,
+            UiAction::SelectSpeed(speed) => settings.game_speed == speed,
+            UiAction::SelectDisplayMode(mode) => settings.display_mode == mode,
+            UiAction::SelectResolution(index) => settings.resolution_index == index,
+            UiAction::SelectQuality(q) => settings.quality == q,
+            UiAction::FocusAddress => ui.address_focus,
+            _ => continue,
+        };
+        if selected {
+            *background = BackgroundColor(Color::srgb(0.06, 0.15, 0.19));
+            *border = BorderColor::all(Color::srgb(0.40, 0.90, 1.0));
+        } else {
+            *background = BackgroundColor(Color::srgb(0.04, 0.08, 0.12));
+            *border = BorderColor::all(Color::srgb(0.16, 0.34, 0.42));
+        }
     }
 }
 
@@ -606,8 +1182,8 @@ fn cleanup_hud(mut commands: Commands, entities: Query<Entity, With<HudUi>>) {
 // Game over screen
 // ---------------------------------------------------------------------------
 
-fn spawn_game_over(mut commands: Commands, result: Res<GameResult>) {
-    let victory = result.winner == Some(PLAYER);
+fn spawn_game_over(mut commands: Commands, result: Res<GameResult>, local_team: Res<LocalTeam>) {
+    let victory = result.winner == Some(local_team.0);
     let title = if victory { "VICTORY" } else { "DEFEAT" };
     let color = if victory {
         Color::srgb(0.4, 0.95, 0.8)
@@ -680,34 +1256,99 @@ fn on_button_activate(
     actors: Query<(Entity, &Team, &Actor, Option<&Selected>)>,
     mut settings: ResMut<GameSettings>,
     mut ui: ResMut<UiState>,
-    mut commands: ResMut<GameCommands>,
+    mut local_cmds: ResMut<LocalCmds>,
+    local_team: Res<LocalTeam>,
+    net_session: Option<Res<NetSession>>,
+    mut net_status: ResMut<NetStatus>,
     mut sfx: ResMut<SfxQueue>,
     mut next: ResMut<NextState<GamePhase>>,
+    mut page: ResMut<MenuPage>,
+    mut exit: MessageWriter<AppExit>,
+    mut commands: Commands,
 ) {
     let Ok(action) = actions.get(activate.entity) else {
         return;
     };
     sfx.push(Sfx::Click);
+    if !matches!(*action, UiAction::FocusAddress) {
+        ui.address_focus = false;
+    }
+    let mut persist = false;
     match *action {
-        UiAction::SelectMap(index) => settings.map_index = index,
-        UiAction::SelectFaction(faction) => settings.player_faction = faction,
-        UiAction::StartGame => next.set(GamePhase::Playing),
+        UiAction::OpenPage(target) => {
+            *page = target;
+        }
+        UiAction::StartGame => match settings.server_mode {
+            ServerMode::SinglePlayer => next.set(GamePhase::Playing),
+            ServerMode::LanHost => {
+                if net_session.is_none() {
+                    commands.insert_resource(net::start_host(&settings));
+                    net_status.0 = format!(
+                        "Listening on TCP port {} - waiting for opponent...",
+                        settings.lan_port
+                    );
+                }
+            }
+            ServerMode::LanJoin => {
+                if net_session.is_none() {
+                    commands.insert_resource(net::start_join(&settings));
+                    net_status.0 = format!(
+                        "Connecting to {}:{}...",
+                        settings.lan_address.trim(),
+                        settings.lan_port
+                    );
+                }
+            }
+        },
+        UiAction::QuitGame => {
+            exit.write(AppExit::Success);
+        }
+        UiAction::SelectServerMode(mode) => {
+            settings.server_mode = mode;
+            persist = true;
+        }
+        UiAction::SelectDifficulty(difficulty) => {
+            settings.difficulty = difficulty;
+            persist = true;
+        }
+        UiAction::SelectMap(index) => {
+            settings.map_index = index;
+            persist = true;
+        }
+        UiAction::SelectFaction(faction) => {
+            settings.player_faction = faction;
+            persist = true;
+        }
+        UiAction::SelectSpeed(speed) => {
+            settings.game_speed = speed;
+            persist = true;
+        }
+        UiAction::SelectDisplayMode(mode) => {
+            settings.display_mode = mode;
+            persist = true;
+        }
+        UiAction::SelectResolution(index) => {
+            settings.resolution_index = index;
+            persist = true;
+        }
+        UiAction::SelectQuality(quality) => {
+            settings.quality = quality;
+            persist = true;
+        }
+        UiAction::FocusAddress => {
+            ui.address_focus = true;
+        }
         UiAction::DeploySelected => {
-            let entity = actors
+            let team = local_team.0;
+            let has_mcv = actors.iter().any(|(_, t, actor, selected)| {
+                t.0 == team
+                    && selected.is_some()
+                    && matches!(actor, Actor::Unit(UnitKind::Mcv))
+            }) || actors
                 .iter()
-                .find(|(_, team, actor, selected)| {
-                    team.0 == PLAYER
-                        && selected.is_some()
-                        && matches!(actor, Actor::Unit(UnitKind::Mcv))
-                })
-                .or_else(|| {
-                    actors.iter().find(|(_, team, actor, _)| {
-                        team.0 == PLAYER && matches!(actor, Actor::Unit(UnitKind::Mcv))
-                    })
-                })
-                .map(|(entity, _, _, _)| entity);
-            if let Some(entity) = entity {
-                commands.push(Cmd::Deploy(entity));
+                .any(|(_, t, actor, _)| t.0 == team && matches!(actor, Actor::Unit(UnitKind::Mcv)));
+            if has_mcv {
+                local_cmds.cmds.push(Cmd::Deploy { team });
             } else {
                 ui.notice = "No MCV available to deploy".into();
                 ui.notice_timer = 2.0;
@@ -719,8 +1360,8 @@ fn on_button_activate(
             ui.notice_timer = 2.5;
         }
         UiAction::Train(unit) => {
-            commands.push(Cmd::Train {
-                team: PLAYER,
+            local_cmds.cmds.push(Cmd::Train {
+                team: local_team.0,
                 unit,
             });
         }
@@ -728,6 +1369,9 @@ fn on_button_activate(
             ui.placement = None;
         }
         UiAction::ReturnMenu => next.set(GamePhase::MainMenu),
+    }
+    if persist {
+        save_settings(&settings);
     }
 }
 
@@ -760,13 +1404,16 @@ fn world_input(
     battle: Res<Battlefield>,
     occupancy: Res<Occupancy>,
     economy: Res<Economy>,
+    local_team: Res<LocalTeam>,
     actors: Query<(Entity, &Team, &Actor, &Pos, &Health, Option<&Selected>)>,
+    unit_ids: Query<(&Team, &UnitId, Option<&Selected>)>,
     buildings: Query<(Entity, &Team, &Building)>,
     selected_q: Query<Entity, With<Selected>>,
     mut ui: ResMut<UiState>,
-    mut cmd_queue: ResMut<GameCommands>,
+    mut local_cmds: ResMut<LocalCmds>,
     mut sfx: ResMut<SfxQueue>,
 ) {
+    let team_id = local_team.0;
     let (camera, camera_transform) = *camera_q;
     let Some(cursor) = window.cursor_position() else {
         return;
@@ -807,7 +1454,7 @@ fn world_input(
             );
             let team_buildings: Vec<(BuildingKind, (u16, u16))> = buildings
                 .iter()
-                .filter(|(_, team, _)| team.0 == PLAYER)
+                .filter(|(_, team, _)| team.0 == team_id)
                 .map(|(_, _, b)| (b.kind, b.cell))
                 .collect();
             let valid = placement_valid(
@@ -816,13 +1463,13 @@ fn world_input(
                 kind,
                 cell,
                 &team_buildings,
-            ) && economy.credits[PLAYER as usize] >= kind.cost();
+            ) && economy.credits[team_id as usize] >= kind.cost();
             ui.hover_cell = Some(cell);
             ui.hover_valid = valid;
             if mouse.just_pressed(MouseButton::Left) && !over_ui {
                 if valid {
-                    cmd_queue.push(Cmd::PlaceBuilding {
-                        team: PLAYER,
+                    local_cmds.cmds.push(Cmd::PlaceBuilding {
+                        team: team_id,
                         kind,
                         cell,
                     });
@@ -842,15 +1489,15 @@ fn world_input(
         return;
     }
 
-    // D: deploy selected MCV.
+    // Space: deploy selected MCV.
     if keys.just_pressed(KeyCode::Space) {
-        for (entity, team, actor, _pos, _health, selected) in &actors {
-            if team.0 == PLAYER
+        let selected_mcv = actors.iter().any(|(_, team, actor, _pos, _health, selected)| {
+            team.0 == team_id
                 && selected.is_some()
                 && matches!(actor, Actor::Unit(UnitKind::Mcv))
-            {
-                cmd_queue.push(Cmd::Deploy(entity));
-            }
+        });
+        if selected_mcv {
+            local_cmds.cmds.push(Cmd::Deploy { team: team_id });
         }
     }
 
@@ -877,7 +1524,7 @@ fn world_input(
                 let min = start_world.min(world);
                 let max = start_world.max(world);
                 for (entity, team, actor, pos, _health, _selected) in &actors {
-                    if team.0 != PLAYER {
+                    if team.0 != team_id {
                         continue;
                     }
                     if !matches!(actor, Actor::Unit(_)) {
@@ -892,7 +1539,7 @@ fn world_input(
                 let click_w = Vec2::new(world.x, world.y);
                 let mut best: Option<(f32, Entity)> = None;
                 for (entity, team, actor, pos, _health, _selected) in &actors {
-                    if team.0 != PLAYER {
+                    if team.0 != team_id {
                         continue;
                     }
                     if !matches!(actor, Actor::Unit(_)) {
@@ -913,7 +1560,7 @@ fn world_input(
                         I32F32::from_num(world.y),
                     ) {
                         for (entity, team, building) in &buildings {
-                            if team.0 != PLAYER {
+                            if team.0 != team_id {
                                 continue;
                             }
                             if footprint_cells(building.kind, building.cell)
@@ -946,14 +1593,17 @@ fn world_input(
             I32F32::from_num(world.y),
         ) {
             let goal = nearest_open_cell(&battle.terrain, cell);
-            let mut moved = false;
-            for (entity, team, actor, _pos, _health, selected) in &actors {
-                if team.0 == PLAYER && selected.is_some() && matches!(actor, Actor::Unit(_)) {
-                    commands.entity(entity).insert(MoveGoal { cell: goal });
-                    moved = true;
-                }
-            }
-            if moved {
+            let ids: Vec<u32> = unit_ids
+                .iter()
+                .filter(|(team, _, selected)| team.0 == team_id && selected.is_some())
+                .map(|(_, id, _)| id.0)
+                .collect();
+            if !ids.is_empty() {
+                local_cmds.cmds.push(Cmd::Move {
+                    team: team_id,
+                    units: ids,
+                    cell: goal,
+                });
                 sfx.push(Sfx::Click);
             }
         }
@@ -968,6 +1618,7 @@ fn draw_overlays(
     mut gizmos: Gizmos,
     window: Single<&Window, With<PrimaryWindow>>,
     camera_q: Single<(&Camera, &GlobalTransform), With<Camera2d>>,
+    local_team: Res<LocalTeam>,
     actors: Query<(&Pos, &Actor, &Health, Option<&Selected>)>,
     buildings: Query<(&Team, &Building)>,
     effects: Res<Effects>,
@@ -998,7 +1649,7 @@ fn draw_overlays(
     // Build radius rings and ghost footprint.
     if let Some(kind) = ui.placement {
         for (team, building) in &buildings {
-            if team.0 == PLAYER && building.kind == BuildingKind::CommandCenter {
+            if team.0 == local_team.0 && building.kind == BuildingKind::CommandCenter {
                 let (cx, cy) = building_center_pos(building.kind, building.cell);
                 gizmos.circle_2d(
                     Vec2::new(cx.to_num::<f32>(), cy.to_num::<f32>()),
@@ -1091,6 +1742,8 @@ fn update_hud(
     factions: Res<Factions>,
     clock: Res<GameClock>,
     queues: Res<Queues>,
+    local_team: Res<LocalTeam>,
+    settings: Res<GameSettings>,
     actors: Query<(&Team, &Actor, &Health, Option<&Selected>, Option<&Building>)>,
     mut texts: Query<(
         &mut Text,
@@ -1108,13 +1761,19 @@ fn update_hud(
         }
     }
 
-    let team = PLAYER as usize;
+    let team = local_team.0 as usize;
     let faction = factions.team[team];
     let power_online = economy.power_prod[team] >= economy.power_use[team];
     let compute_online = economy.compute_prod[team] >= economy.compute_use[team];
+    let mode_tag = match settings.server_mode {
+        ServerMode::SinglePlayer => "SOLO",
+        ServerMode::LanHost => "LAN HOST",
+        ServerMode::LanJoin => "LAN CLIENT",
+    };
     let mut top = format!(
-        "{}  |  CREDITS {}  |  POWER {}/{}  |  COMPUTE {}/{}  |  TICK {}",
+        "{}  |  {}  |  CREDITS {}  |  POWER {}/{}  |  COMPUTE {}/{}  |  TICK {}",
         faction.short(),
+        mode_tag,
         economy.credits[team],
         economy.power_prod[team],
         economy.power_use[team],
@@ -1124,7 +1783,7 @@ fn update_hud(
     );
     if faction == Faction::BlueShield {
         let has_command = actors.iter().any(|(t, a, ..)| {
-            t.0 == PLAYER as u8 && matches!(a, Actor::Building(BuildingKind::CommandCenter))
+            t.0 == local_team.0 && matches!(a, Actor::Building(BuildingKind::CommandCenter))
         });
         top.push_str(if power_online && compute_online && has_command {
             "  |  UPLINK ONLINE +20% RANGE"

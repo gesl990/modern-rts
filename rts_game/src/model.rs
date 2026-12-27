@@ -36,7 +36,7 @@ pub fn world_to_cell(x: I32F32, y: I32F32) -> Option<(u16, u16)> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Faction {
     BlueShield,
     RedForge,
@@ -416,7 +416,7 @@ pub fn ore_color() -> Color {
 }
 
 /// Producer categories (four independent production queues per team).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum ProducerKind {
     Arms,
     War,
@@ -501,7 +501,7 @@ pub fn weapon(
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum UnitKind {
     Mcv,
     ExoSquad,
@@ -771,7 +771,7 @@ impl UnitKind {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum BuildingKind {
     CommandCenter,
     PowerPlant,

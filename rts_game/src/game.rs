@@ -8,6 +8,9 @@ use fixed::types::I32F32;
 
 use crate::flow_field::FlowCache;
 use crate::model::*;
+use crate::net::NetSession;
+pub use crate::settings::GameSettings;
+use crate::settings::{Difficulty, ServerMode};
 
 #[derive(States, Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GamePhase {
@@ -17,20 +20,28 @@ pub enum GamePhase {
     GameOver,
 }
 
-#[derive(Resource, Clone, Debug)]
-pub struct GameSettings {
-    pub map_index: usize,
-    pub player_faction: Faction,
+/// Commands issued by the local player this frame. In single player they are
+/// applied on the next tick; in LAN they are scheduled into the lockstep.
+#[derive(Resource, Default, Clone, Debug)]
+pub struct LocalCmds {
+    pub cmds: Vec<Cmd>,
 }
 
-impl Default for GameSettings {
-    fn default() -> Self {
-        Self {
-            map_index: 0,
-            player_faction: Faction::BlueShield,
-        }
-    }
-}
+/// Team controlled by the local player (0 in single player / LAN host, 1 for
+/// the LAN client).
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct LocalTeam(pub u8);
+
+/// Deterministic per-match unit identifier used by networked move orders.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnitId(pub u32);
+
+#[derive(Resource, Default, Clone, Copy, Debug)]
+pub struct NextUnitId(pub u32);
+
+/// Label for the deterministic simulation chain in `FixedUpdate`.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SimSet;
 
 #[derive(Resource, Clone, Copy, Debug)]
 pub struct Factions {
@@ -210,9 +221,11 @@ impl Queues {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Cmd {
-    Deploy(Entity),
+    Deploy {
+        team: u8,
+    },
     PlaceBuilding {
         team: u8,
         kind: BuildingKind,
@@ -226,6 +239,11 @@ pub enum Cmd {
         team: u8,
         producer: ProducerKind,
         index: usize,
+    },
+    Move {
+        team: u8,
+        units: Vec<u32>,
+        cell: (u16, u16),
     },
 }
 
@@ -474,6 +492,9 @@ impl Plugin for GamePlugin {
             .insert_resource(Economy::fresh())
             .init_resource::<Queues>()
             .init_resource::<GameSettings>()
+            .init_resource::<LocalCmds>()
+            .init_resource::<LocalTeam>()
+            .init_resource::<NextUnitId>()
             .init_resource::<GameCommands>()
             .init_resource::<GameResult>()
             .init_resource::<SfxQueue>()
@@ -506,7 +527,9 @@ impl Plugin for GamePlugin {
                     game_over_system,
                 )
                     .chain()
-                    .run_if(in_state(GamePhase::Playing)),
+                    .in_set(SimSet)
+                    .run_if(in_state(GamePhase::Playing))
+                    .run_if(crate::net::net_can_step),
             )
             .add_systems(
                 Update,
@@ -525,6 +548,7 @@ fn tick_clock(mut clock: ResMut<GameClock>) {
 
 fn spawn_unit(
     commands: &mut Commands,
+    next_id: &mut NextUnitId,
     kind: UnitKind,
     team: u8,
     pos: (I32F32, I32F32),
@@ -538,9 +562,12 @@ fn spawn_unit(
     }
     let color = unit_color(kind, faction);
     let z = if kind.is_air() { 3.0 } else { 2.0 + pos.1.to_num::<f32>() * 0.0001 };
+    let id = UnitId(next_id.0);
+    next_id.0 += 1;
     let mut entity = commands.spawn((
         Actor::Unit(kind),
         Team(team),
+        UnitId(id.0),
         Pos::new(pos.0, pos.1),
         Health::new(hp_max),
         Cooldown(0),
@@ -627,6 +654,7 @@ fn setup_battle(
     mut commands: Commands,
     settings: Res<GameSettings>,
     mut cmds: ResMut<GameCommands>,
+    mut local_cmds: ResMut<LocalCmds>,
     mut economy: ResMut<Economy>,
     mut queues: ResMut<Queues>,
     mut clock: ResMut<GameClock>,
@@ -635,6 +663,10 @@ fn setup_battle(
     mut effects: ResMut<Effects>,
     mut sfx: ResMut<SfxQueue>,
     mut ai_state: ResMut<AiState>,
+    mut next_id: ResMut<NextUnitId>,
+    mut local_team: ResMut<LocalTeam>,
+    net: Option<Res<NetSession>>,
+    mut fixed_time: ResMut<Time<Fixed>>,
 ) {
     let battlefield = Battlefield::from_map(settings.map_index);
     let map_index = settings.map_index % MAPS.len();
@@ -648,14 +680,21 @@ fn setup_battle(
     commands.insert_resource(factions);
 
     *economy = Economy::fresh();
+    if settings.server_mode == ServerMode::SinglePlayer {
+        economy.credits[ENEMY as usize] = settings.difficulty.ai_credits();
+    }
     queues.clear();
     clock.0 = 0;
     result.winner = None;
     cache.clear();
     effects.clear();
     cmds.cmds.clear();
+    local_cmds.cmds.clear();
     sfx.queue.clear();
     *ai_state = AiState::default();
+    *next_id = NextUnitId(0);
+    local_team.0 = net.map_or(0, |n| n.local_team);
+    fixed_time.set_timestep_seconds(1.0 / (64.0 * settings.game_speed.multiplier()));
 
     // Static terrain sprites (GPU batched).
     for y in 0..MAP_H {
@@ -692,19 +731,21 @@ fn setup_battle(
     let red = cell_center(spawns[1]);
     spawn_unit(
         &mut commands,
+        &mut next_id,
         UnitKind::Mcv,
         PLAYER,
         blue,
         factions.team[0],
-        true,
+        local_team.0 == 0,
     );
     spawn_unit(
         &mut commands,
+        &mut next_id,
         UnitKind::Mcv,
         ENEMY,
         red,
         factions.team[1],
-        false,
+        local_team.0 == 1,
     );
 
     let _ = map_index;
@@ -996,26 +1037,26 @@ fn process_commands(
     mut queues: ResMut<Queues>,
     actors: Query<(Entity, &Team, &Actor, &Pos)>,
     buildings: Query<(Entity, &Team, &Building)>,
+    units: Query<(Entity, &Team, &UnitId)>,
     mut sfx: ResMut<SfxQueue>,
 ) {
     let pending: Vec<Cmd> = cmd_queue.cmds.drain(..).collect();
     for cmd in pending {
         match cmd {
-            Cmd::Deploy(entity) => {
-                let Ok((_e, team, actor, pos)) = actors.get(entity) else {
+            Cmd::Deploy { team } => {
+                let Some((entity, _team, _actor, pos)) = actors.iter().find(|(_, t, actor, _)| {
+                    t.0 == team && matches!(actor, Actor::Unit(UnitKind::Mcv))
+                }) else {
                     continue;
                 };
-                let Actor::Unit(UnitKind::Mcv) = actor else {
-                    continue;
-                };
-                let around = world_to_cell(pos.x, pos.y).unwrap_or(battle.spawns[team.0 as usize]);
+                let around = world_to_cell(pos.x, pos.y).unwrap_or(battle.spawns[team as usize]);
                 if let Some(cell) = find_free_area(&battle, &occupancy, around) {
-                    let faction = factions.team[team.0 as usize];
+                    let faction = factions.team[team as usize];
                     commands.entity(entity).despawn();
                     let new_entity = spawn_building(
                         &mut commands,
                         BuildingKind::CommandCenter,
-                        team.0,
+                        team,
                         cell,
                         faction,
                         0,
@@ -1093,6 +1134,14 @@ fn process_commands(
                     economy.credits[team as usize] += item.unit.cost();
                 }
             }
+            Cmd::Move { team, units: ids, cell } => {
+                let goal = nearest_open_cell(&battle.terrain, cell);
+                for (entity, unit_team, unit_id) in &units {
+                    if unit_team.0 == team && ids.contains(&unit_id.0) {
+                        commands.entity(entity).insert(MoveGoal { cell: goal });
+                    }
+                }
+            }
         }
     }
 }
@@ -1119,6 +1168,7 @@ fn construction_system(
     occupancy: Res<Occupancy>,
     factions: Res<Factions>,
     mut sfx: ResMut<SfxQueue>,
+    mut next_id: ResMut<NextUnitId>,
 ) {
     for (_entity, team, mut building, mut sprite) in &mut buildings {
         if building.under_construction == 0 {
@@ -1138,6 +1188,7 @@ fn construction_system(
                 let faction = factions.team[team.0 as usize];
                 spawn_unit(
                     &mut commands,
+                    &mut next_id,
                     UnitKind::MiningDrone,
                     team.0,
                     cell_center(spawn_cell),
@@ -1193,6 +1244,7 @@ fn production_system(
     buildings: Query<(&Team, &Building)>,
     mut sfx: ResMut<SfxQueue>,
     clock: Res<GameClock>,
+    mut next_id: ResMut<NextUnitId>,
 ) {
     for team in 0..2u8 {
         for producer in ProducerKind::ALL {
@@ -1230,7 +1282,7 @@ fn production_system(
             }
             let spawn = find_spawn_cell(&battle, &occupancy, cell, producer_kind.footprint());
             let faction = factions.team[team as usize];
-            spawn_unit(&mut commands, unit, team, cell_center(spawn), faction, false);
+            spawn_unit(&mut commands, &mut next_id, unit, team, cell_center(spawn), faction, false);
             queues.queues[team as usize][pidx].remove(0);
             sfx.push(Sfx::TrainDone);
         }
@@ -1716,6 +1768,7 @@ fn cleanup_deaths(
 
 fn ai_system(
     mut commands: Commands,
+    settings: Res<GameSettings>,
     clock: Res<GameClock>,
     battle: Res<Battlefield>,
     occupancy: Res<Occupancy>,
@@ -1726,6 +1779,10 @@ fn ai_system(
     actors: Query<(Entity, &Team, &Actor, &Pos, Option<&MoveGoal>, &Health)>,
     buildings: Query<(Entity, &Team, &Building)>,
 ) {
+    if settings.server_mode != ServerMode::SinglePlayer {
+        return;
+    }
+    let difficulty: Difficulty = settings.difficulty;
     let tick = clock.0;
     let active: Vec<BuildingKind> = buildings
         .iter()
@@ -1752,14 +1809,16 @@ fn ai_system(
                 && matches!(actor, Actor::Unit(UnitKind::Mcv))
                 && health.current > 0
         }) {
-            cmd_queue.push(Cmd::Deploy(entity));
+            let _ = entity;
+            cmd_queue.push(Cmd::Deploy { team: ENEMY });
             state.deployed = true;
         }
     }
 
     // 2. Construct buildings.
     if let Some(cc) = cc_cell {
-        if tick % 70 == 0 && tick > 70 {
+        let build_interval = difficulty.build_interval();
+        if tick % build_interval == 0 && tick > build_interval {
             let any_under_construction = buildings
                 .iter()
                 .any(|(_, t, b)| t.0 == ENEMY && b.under_construction > 0);
@@ -1788,7 +1847,7 @@ fn ai_system(
     }
 
     // 3. Train units.
-    if tick % 50 == 0 && economy.credits[ENEMY as usize] > 450 {
+    if tick % difficulty.train_interval() == 0 && economy.credits[ENEMY as usize] > 450 {
         let total = AI_TRAIN_ORDER.len();
         for offset in 0..total {
             let unit = AI_TRAIN_ORDER[(state.prod_cursor + offset) % total];
@@ -1820,7 +1879,8 @@ fn ai_system(
     }
 
     // 4. Attack waves.
-    if tick > 600 && tick % 1200 == 0 {
+    let first_wave = difficulty.first_wave_tick();
+    if tick > first_wave && (tick - first_wave) % difficulty.wave_interval() == 0 {
         let attackers: Vec<Entity> = actors
             .iter()
             .filter(|(_, team, actor, _, _, health)| {
@@ -1830,7 +1890,7 @@ fn ai_system(
             })
             .map(|(e, _, _, _, _, _)| e)
             .collect();
-        if attackers.len() >= 5 {
+        if attackers.len() >= difficulty.wave_min_units() {
             let target_cell = buildings
                 .iter()
                 .filter(|(_, t, b)| {
@@ -1890,6 +1950,7 @@ fn ai_system(
 
 fn game_over_system(
     clock: Res<GameClock>,
+    local_team: Res<LocalTeam>,
     actors: Query<(&Team, &Actor, &Health)>,
     mut result: ResMut<GameResult>,
     mut next: ResMut<NextState<GamePhase>>,
@@ -1913,12 +1974,17 @@ fn game_over_system(
     if alive[0] && alive[1] {
         return;
     }
-    let (winner, sound) = if !alive[0] && !alive[1] {
-        (ENEMY, Sfx::Defeat)
-    } else if !alive[0] {
-        (ENEMY, Sfx::Defeat)
+    let winner = if alive[0] && !alive[1] {
+        PLAYER
+    } else if alive[1] && !alive[0] {
+        ENEMY
     } else {
-        (PLAYER, Sfx::Victory)
+        1 - local_team.0
+    };
+    let sound = if winner == local_team.0 {
+        Sfx::Victory
+    } else {
+        Sfx::Defeat
     };
     result.winner = Some(winner);
     sfx.push(sound);
@@ -2052,17 +2118,17 @@ mod tests {
             .set(GamePhase::Playing);
         app.update();
 
-        let mcv = {
+        let has_mcv = {
             let world = app.world_mut();
-            let mut q = world.query::<(Entity, &Actor, &Team)>();
-            q.iter(world)
-                .find(|(_, actor, team)| {
-                    team.0 == PLAYER && matches!(actor, Actor::Unit(UnitKind::Mcv))
-                })
-                .map(|(entity, _, _)| entity)
-                .expect("player MCV")
+            let mut q = world.query::<(&Actor, &Team)>();
+            q.iter(world).any(|(actor, team)| {
+                team.0 == PLAYER && matches!(actor, Actor::Unit(UnitKind::Mcv))
+            })
         };
-        app.world_mut().resource_mut::<GameCommands>().push(Cmd::Deploy(mcv));
+        assert!(has_mcv, "player MCV");
+        app.world_mut()
+            .resource_mut::<GameCommands>()
+            .push(Cmd::Deploy { team: PLAYER });
         run_fixed(&mut app, 2);
 
         let (cc_cell, cc_entity) = {
@@ -2139,6 +2205,65 @@ mod tests {
                 .count()
         };
         assert!(exo_count >= 1, "trained Exo Squad should be spawned");
+    }
+
+    #[test]
+    fn move_command_uses_unit_ids() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.add_plugins(GamePlugin);
+        app.world_mut()
+            .resource_mut::<NextState<GamePhase>>()
+            .set(GamePhase::Playing);
+        app.update();
+        let mcv_id = {
+            let world = app.world_mut();
+            let mut q = world.query::<(&Actor, &Team, &UnitId)>();
+            q.iter(world)
+                .find(|(actor, team, _)| {
+                    team.0 == PLAYER && matches!(actor, Actor::Unit(UnitKind::Mcv))
+                })
+                .map(|(_, _, id)| id.0)
+                .expect("player MCV id")
+        };
+        app.world_mut()
+            .resource_mut::<GameCommands>()
+            .push(Cmd::Move {
+                team: PLAYER,
+                units: vec![mcv_id],
+                cell: (20, 20),
+            });
+        run_fixed(&mut app, 2);
+        let has_goal = {
+            let world = app.world_mut();
+            let mut q = world.query::<(&Team, &UnitId, Option<&MoveGoal>)>();
+            q.iter(world)
+                .any(|(team, id, goal)| team.0 == PLAYER && id.0 == mcv_id && goal.is_some())
+        };
+        assert!(has_goal, "MCV should receive a move goal from Cmd::Move");
+    }
+
+    #[test]
+    fn difficulty_and_speed_apply_on_setup() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin));
+        app.add_plugins(GamePlugin);
+        {
+            let mut settings = app.world_mut().resource_mut::<GameSettings>();
+            settings.difficulty = Difficulty::Hard;
+            settings.game_speed = crate::settings::GameSpeed::Fast;
+        }
+        app.world_mut()
+            .resource_mut::<NextState<GamePhase>>()
+            .set(GamePhase::Playing);
+        app.update();
+        assert_eq!(
+            app.world().resource::<Economy>().credits[ENEMY as usize],
+            Difficulty::Hard.ai_credits()
+        );
+        let timestep = app.world().resource::<Time<Fixed>>().timestep();
+        let expected = 1.0 / (64.0 * 1.5);
+        assert!((timestep.as_secs_f64() - expected).abs() < 1e-6);
     }
 
     #[test]

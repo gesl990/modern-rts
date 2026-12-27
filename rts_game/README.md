@@ -1,6 +1,6 @@
 # Iron Frontier: Unmanned Era
 
-Original modern-warfare RTS built with Rust + Bevy 0.20 (single-player vs AI, cross-platform).
+Original modern-warfare RTS built with Rust + Bevy 0.20 (single-player vs AI or two-player LAN, cross-platform).
 All factions, buildings, weapons, maps, art and sound effects are original; nothing is copied from
 Red Alert or any other commercial RTS.
 
@@ -12,10 +12,31 @@ cargo run
 
 Desktop entry is just `rts_game::run()`; the same library exposes the mobile entry point.
 
+## Main menu
+
+The first screen has four entries, and every change is saved to
+`~/.iron_frontier/settings.json` (override the folder with `RTS_CONFIG_DIR`):
+
+- **START GAME** — launches immediately with the saved configuration.
+- **SERVER SETTINGS** — `SINGLE PLAYER`, `LAN HOST` or `LAN JOIN` (editable host IP, TCP port 47600).
+- **GAME SETTINGS** — difficulty (Easy / Normal / Hard), theater (4 maps), faction, game speed
+  (0.5x / 1.0x / 1.5x / 2.0x).
+- **DISPLAY SETTINGS** — windowed / fullscreen / borderless, resolution (1024×640 – 2560×1440),
+  render quality (MSAA off / 2x / 4x).
+
+## LAN multiplayer
+
+1. Both machines run the same build on the same LAN.
+2. Host: `SERVER SETTINGS → LAN HOST → START GAME`. The host waits on TCP port 47600.
+3. Client: `SERVER SETTINGS → LAN JOIN`, enter the host's IP address, then `START GAME`.
+4. The match uses the host's theater, difficulty and speed; the client plays the opposite faction.
+   Both peers run the deterministic fixed-point simulation in lockstep and exchange commands over
+   TCP with a 10-tick input delay (`src/net.rs`).
+
 ## Gameplay
 
-1. Pick one of **four 72×40 theaters** and one of **two asymmetric factions** on the main menu.
-2. You start with a **Base Vehicle (MCV)** in the west. Select it and press **D** (or click
+1. Pick one of **four 72×40 theaters** and one of **two asymmetric factions** in `GAME SETTINGS`.
+2. You start with a **Base Vehicle (MCV)** in the west. Select it and press **Space** (or click
    `DEPLOY SELECTED MCV`) to unfold it into a **Command Center**.
 3. Use the construction panel to place buildings within **10 cells** of the Command Center:
    Power Plant, Ore Refinery, Arms Factory, War Factory, Drone Works, Compute Center, Robotics Lab,
@@ -50,7 +71,7 @@ All combat math uses `fixed::types::I32F32` and integer ticks; pathing is a dete
 - **RMB** move / attack-move selected units; cancel building placement
 - **WASD / arrows** pan camera, **mouse wheel** zoom (7×–24×)
 - **Space** deploy selected MCV, **Esc** cancel placement / deselect
-- Menu: click map and faction cards, then `DEPLOY TO BATTLE`
+- Menu: `START GAME` uses saved settings; `Esc` returns to the title page from any sub-menu
 
 ## Sound
 
@@ -68,7 +89,9 @@ rts_game/
 │   ├── model.rs          factions, maps, buildings, units, weapons
 │   ├── flow_field.rs     BFS flow field + cache
 │   ├── game.rs           simulation, economy, production, combat, AI, win state
-│   ├── ui.rs             main menu, HUD, input, camera, overlays
+│   ├── ui.rs             title screen, settings pages, HUD, input, camera, overlays
+│   ├── settings.rs       persistent server / game / display settings (JSON)
+│   ├── net.rs            TCP LAN lockstep (host + client)
 │   └── audio.rs          procedural sound effect playback
 ├── assets/audio/         generated WAV effects + ambient loop
 ├── tools/generate_audio.py
@@ -82,4 +105,12 @@ cargo test
 ```
 
 Covers flow-field pathing around obstacles, map connectivity for all four theaters, base placement
-radius/occupancy rules, faction range bonus, economy spending and queue compute accounting.
+radius/occupancy rules, faction range bonus, economy spending, queue compute accounting, settings
+persistence, difficulty/speed application, unit-id move orders and a loopback TCP LAN lockstep test.
+
+## Development shortcuts
+
+- `RTS_AUTOSTART=1 cargo run` — skip the menu into a single-player match.
+- `RTS_AUTOSTART=host` / `RTS_AUTOSTART=join` — start a LAN session directly.
+- `RTS_MENU_PAGE=server|game|display` — open a settings page at startup.
+- `RTS_NET_LOG=1` — print tick/credits/actor sync lines every 200 ticks.
