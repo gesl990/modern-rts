@@ -1,0 +1,152 @@
+name: Build Native Apps (Win / macOS / Linux / Android / iOS)
+
+on:
+  push:
+    branches: [ "main" ]
+    tags: [ "v*" ]
+  workflow_dispatch:
+
+env:
+  APP_NAME: modern_rts
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # 1. Windows 原生 .exe (DirectX 12 / Vulkan)
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Windows Release
+        run: cargo build --release --target x86_64-pc-windows-msvc
+      - name: Package Windows Zip
+        run: |
+          mkdir release-win
+          copy target\x86_64-pc-windows-msvc\release\${{ env.APP_NAME }}.exe release-win\
+          if exist assets xcopy /E /I assets release-win\assets
+          powershell Compress-Archive -Path release-win\* -DestinationPath ${{ env.APP_NAME }}-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-x64-Exe
+          path: ${{ env.APP_NAME }}-windows-x64.zip
+
+  # 2. macOS 通用架构 .dmg (支持 Intel x64 与 Apple Silicon M芯片，Metal 渲染)
+  build-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin,aarch64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Universal macOS Binary
+        run: |
+          cargo build --release --target x86_64-apple-darwin
+          cargo build --release --target aarch64-apple-darwin
+          mkdir -p AppBundle.app/Contents/MacOS
+          lipo -create \
+            target/x86_64-apple-darwin/release/${{ env.APP_NAME }} \
+            target/aarch64-apple-darwin/release/${{ env.APP_NAME }} \
+            -output AppBundle.app/Contents/MacOS/${{ env.APP_NAME }}
+          if [ -d "assets" ]; then cp -r assets AppBundle.app/Contents/MacOS/; fi
+      - name: Create macOS .dmg
+        run: |
+          hdiutil create -volname "${{ env.APP_NAME }}" -srcfolder AppBundle.app -ov -format UDZO ${{ env.APP_NAME }}-macos-universal.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macOS-Universal-Dmg
+          path: ${{ env.APP_NAME }}-macos-universal.dmg
+
+  # 3. Linux 原生二进制包 (Vulkan)
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Bevy Linux Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Linux Release
+        run: cargo build --release --target x86_64-unknown-linux-gnu
+      - name: Package Linux Tarball
+        run: |
+          mkdir -p release-linux
+          cp target/x86_64-unknown-linux-gnu/release/${{ env.APP_NAME }} release-linux/
+          if [ -d "assets" ]; then cp -r assets release-linux/; fi
+          tar -czvf ${{ env.APP_NAME }}-linux-x64.tar.gz -C release-linux .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Linux-x64-Native
+          path: ${{ env.APP_NAME }}-linux-x64.tar.gz
+
+  # 4. Android 原生 .apk (ARM64 Vulkan)
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android NDK & Build Tools
+        run: sdkmanager "ndk;26.3.11579264" "build-tools;34.0.0" "platforms;android-34"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - name: Install cargo-apk
+        run: cargo install cargo-apk
+      - name: Build Android APK
+        env:
+          ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
+        run: cargo apk build --release --target aarch64-linux-android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Android-Arm64-Apk
+          path: target/release/apk/*.apk
+
+  # 5. iOS 原生未签名 .ipa (Metal 渲染，支持 TrollStore / 自签名直接安装)
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+      - name: Build iOS ARM64 Binary & Bundle Unsigned IPA
+        run: |
+          cargo build --release --target aarch64-apple-ios
+          mkdir -p Payload/${{ env.APP_NAME }}.app
+          cp target/aarch64-apple-ios/release/${{ env.APP_NAME }} Payload/${{ env.APP_NAME }}.app/
+          if [ -d "assets" ]; then cp -r assets Payload/${{ env.APP_NAME }}.app/; fi
+          cat <<EOF > Payload/${{ env.APP_NAME }}.app/Info.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://apple.com">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleExecutable</key>
+            <string>${{ env.APP_NAME }}</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.modernrts.game</string>
+            <key>CFBundleName</key>
+            <string>${{ env.APP_NAME }}</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>1.0</string>
+            <key>MinimumOSVersion</key>
+            <string>15.0</string>
+            <key>UIDeviceFamily</key>
+            <array><integer>1</integer><integer>2</integer></array>
+          </dict>
+          </plist>
+          EOF
+          zip -r ${{ env.APP_NAME }}-ios-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iOS-Arm64-Unsigned-Ipa
+          path: ${{ env.APP_NAME }}-ios-unsigned.ipa
