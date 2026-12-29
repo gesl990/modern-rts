@@ -378,6 +378,51 @@ fn page_single(p: &mut ChildSpawnerCommands, ms: &MenuState, icons: &IconBank) {
             });
         }
     });
+    // Preview the actual simulation terrain instead of a decorative map image.
+    let grid = crate::core::grid::Grid::new(ms.map_id);
+    p.spawn(Node {
+        flex_direction: FlexDirection::Row, column_gap: px(12.0),
+        align_items: AlignItems::Center, ..default()
+    }).with_children(|row| {
+        row.spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                border: UiRect::all(px(1.0)), ..default()
+            },
+            BorderColor::all(BORDER),
+        )).with_children(|map| {
+            const SAMPLES: usize = 24;
+            for z in 0..SAMPLES {
+                map.spawn(Node { flex_direction: FlexDirection::Row, ..default() })
+                    .with_children(|line| {
+                        for x in 0..SAMPLES {
+                            use crate::core::grid::Terrain;
+                            let terrain = grid.get_terrain(
+                                (x * crate::core::MAP_W / SAMPLES) as i32,
+                                (z * crate::core::MAP_H / SAMPLES) as i32,
+                            );
+                            let color = match terrain {
+                                Terrain::Plain => Color::srgb(0.42, 0.48, 0.32),
+                                Terrain::Grass => Color::srgb(0.30, 0.43, 0.27),
+                                Terrain::Road => Color::srgb(0.68, 0.63, 0.49),
+                                Terrain::Rough => Color::srgb(0.48, 0.45, 0.34),
+                                Terrain::Water => Color::srgb(0.17, 0.40, 0.51),
+                                Terrain::Ridge => Color::srgb(0.35, 0.34, 0.32),
+                                Terrain::Bridge => Color::srgb(0.78, 0.70, 0.53),
+                                Terrain::Urban => Color::srgb(0.55, 0.55, 0.51),
+                            };
+                            line.spawn((Node { width: px(6.0), height: px(6.0), ..default() }, BackgroundColor(color)));
+                        }
+                    });
+            }
+        });
+        row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(4.0), ..default() })
+            .with_children(|legend| {
+                legend.spawn(bold_text("战区地形预览", 15.0, TEXT_MAIN));
+                legend.spawn(text("河流 · 道路 · 高地 · 城区", 12.0, TEXT_DIM));
+                legend.spawn(text("地形来自当前地图的模拟网格", 11.0, TEXT_DIM));
+            });
+    });
     p.spawn(bold_text("AI 对手强度", 17.0, CYAN));
     p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8.0), ..default() }).with_children(|row| {
         for (d, label) in [(0u8, "简单 · 后勤演练"), (1u8, "标准 · 实战对抗"), (2u8, "困难 · 钢铁洪流")] {
