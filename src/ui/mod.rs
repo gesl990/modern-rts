@@ -310,7 +310,7 @@ fn build_menu_ui(p: &mut ChildSpawnerCommands, ms: &MenuState, lan: Option<&LanS
         BackgroundColor(Color::srgba(0.04, 0.07, 0.12, 0.82)),
         BorderColor::all(BORDER),
     )).with_children(|b| {
-        b.spawn(bold_text("实时 3D 战场实景 · 全程序化低多边形装备模型", 15.0, CYAN));
+        b.spawn(bold_text("实时 3D 战场实景 · 原创程序化 3D 装备模型（当前垂直切片阶段）", 15.0, CYAN));
         b.spawn(text("几何体拼装 MBT / 自行榴弹炮 / 激光防空 / 巡飞弹发射车 / 四旋翼集群 / 近防炮阵地，无任何原版红警素材。", 12.0, TEXT_DIM));
     });
 }
