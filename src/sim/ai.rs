@@ -107,7 +107,10 @@ impl SimWorld {
         // Detect intruders near our base.
         let mut intruders: Vec<u32> = Vec::new();
         for u in self.units.iter().flatten() {
-            if u.team != t && u.hp > 0 && dist_sq(u.x, u.z, hq_pos.0, hq_pos.1) <= range_sq(19) {
+            if u.team != t && u.hp > 0
+                && self.fog.cell_visible(team, cell_from_sub(u.x), cell_from_sub(u.z))
+                && dist_sq(u.x, u.z, hq_pos.0, hq_pos.1) <= range_sq(19)
+            {
                 intruders.push(u.id);
             }
         }
@@ -179,11 +182,23 @@ impl SimWorld {
         let pressure_attack = self.tick > 2400 && ready_count >= 6;
         if ready_count >= wave_size || pressure_attack {
             // Pick target: enemy AA building priority for FPV saturation, main HQ for armor.
+            // Enemy entities are targetable only while their footprint center is currently
+            // visible to this team. Explored-but-hidden cells must not leak live state.
             let enemy_aa = self.buildings.iter().flatten()
-                .filter(|b| b.team != t && b.hp > 0 && b.kind.def().weapon.intercepts)
+                .filter(|b| {
+                    let cx = b.x + b.kind.def().w as i32 / 2;
+                    let cz = b.z + b.kind.def().h as i32 / 2;
+                    b.team != t && b.hp > 0
+                        && b.kind.def().weapon.intercepts
+                        && self.fog.cell_visible(team, cx, cz)
+                })
                 .map(|b| (b.id, b.x, b.z)).next();
             let enemy_hq = self.buildings.iter().flatten()
-                .filter(|b| b.team != t && b.hp > 0)
+                .filter(|b| {
+                    let cx = b.x + b.kind.def().w as i32 / 2;
+                    let cz = b.z + b.kind.def().h as i32 / 2;
+                    b.team != t && b.hp > 0 && self.fog.cell_visible(team, cx, cz)
+                })
                 .min_by_key(|b| {
                     let (bx, bz) = b.center_sub();
                     dist_sq(bx, bz, hq_pos.0, hq_pos.1)
