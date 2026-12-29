@@ -82,8 +82,11 @@ impl ModelCache {
             materials.add(StandardMaterial {
                 base_color: base,
                 emissive: em,
-                perceptual_roughness: if emissive > 0.1 { 0.3 } else { 0.62 },
-                metallic: if emissive > 0.1 { 0.1 } else { 0.06 },
+                // Painted armor, exposed steel and optics use distinct PBR response.
+                // Keep emissive surfaces smooth; matte field paint remains rough enough
+                // to avoid the plastic toy look under the battlefield key light.
+                perceptual_roughness: if emissive > 0.1 { 0.24 } else { 0.78 },
+                metallic: if emissive > 0.1 { 0.18 } else { 0.22 },
                 ..default()
             })
         }).clone()
@@ -290,13 +293,31 @@ pub fn unit_model(kind: UnitKind, team: u8) -> ModelSpec {
         }
         UnitKind::BrigadeMbt => {
             parts = tracked_base(hull, up, 0.96, 1.18);
-            // ERA reactive armor tiles along both skirts + hull nose slope.
+            // Sloped glacis and modular side armor break up the single-box hull silhouette.
+            parts.push(b([0.27, 0.34, 0.39], [0.0, 0.48, -0.48], [0.82, 0.17, 0.30]).rot_x(-0.34));
+            parts.push(b([0.18, 0.25, 0.30], [0.0, 0.57, 0.43], [0.72, 0.12, 0.20]).rot_x(0.18));
+            // Six road wheels and outer track guards on each side.
             for side in [-1.0_f32, 1.0] {
+                parts.push(b([0.18, 0.20, 0.22], [side * 0.51, 0.23, 0.0], [0.08, 0.25, 0.94]));
+                for wheel in 0..5 {
+                    let z = -0.43 + wheel as f32 * 0.215;
+                    parts.push(c([0.29, 0.31, 0.32], [side * 0.515, 0.20, z], [0.22, 0.18, 0.22]));
+                    parts.push(c([0.12, 0.14, 0.16], [side * 0.63, 0.20, z], [0.075, 0.10, 0.075]));
+                }
+                // ERA reactive armor tiles along both skirts.
                 for k in 0..4 {
                     let z = -0.36 + k as f32 * 0.24;
-                    parts.push(b([0.27, 0.30, 0.33], [side * 0.50, 0.36, z], [0.08, 0.22, 0.20]));
+                    parts.push(b([0.27, 0.30, 0.33], [side * 0.55, 0.39, z], [0.08, 0.20, 0.19]).rot_z(side * -0.08));
                 }
+                // Headlamp clusters and tow points at the front corners.
+                parts.push(sph([0.82, 0.86, 0.78], [side * 0.34, 0.48, -0.61], 0.075).em(0.22));
+                parts.push(c(GUNMETAL, [side * 0.39, 0.27, -0.60], [0.06, 0.10, 0.06]));
             }
+            // Rear exhausts and engine access panels.
+            parts.push(b([0.16, 0.18, 0.20], [-0.28, 0.55, 0.49], [0.18, 0.06, 0.16]));
+            parts.push(b([0.16, 0.18, 0.20], [0.28, 0.55, 0.49], [0.18, 0.06, 0.16]));
+            parts.push(b([0.34, 0.39, 0.42], [0.0, 0.61, 0.25], [0.48, 0.035, 0.28]));
+            
             turret_offset = Some(Vec3::new(0.0, 0.56, 0.02));
             turret_parts = vec![
                 b(up, [0.0, 0.11, 0.0], [0.58, 0.22, 0.64]),
