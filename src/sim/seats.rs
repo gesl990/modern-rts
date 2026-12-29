@@ -12,7 +12,7 @@ use crate::rules::defs::Faction;
 
 pub const MIN_SEATS: usize = 2;
 pub const MAX_SEATS: usize = 6;
-pub const MAX_TEAMS: u8 = 6;
+pub const MAX_TEAMS: u8 = crate::core::fog::MAX_FOG_TEAMS as u8;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SeatController {
