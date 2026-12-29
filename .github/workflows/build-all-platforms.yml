@@ -6,6 +6,12 @@ on:
     tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'Run only a specific job (e.g. ios)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -16,6 +22,7 @@ env:
 jobs:
   test:
     name: Deterministic Core Tests (Linux)
+    if: inputs.only != 'ios'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -32,6 +39,7 @@ jobs:
 
   desktop:
     name: Desktop Release (${{ matrix.label }})
+    if: inputs.only != 'ios'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -104,6 +112,7 @@ jobs:
 
   android:
     name: Android Real APK (Gradle + cargo-ndk)
+    if: inputs.only != 'ios'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
