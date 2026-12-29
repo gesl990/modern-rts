@@ -483,8 +483,11 @@ fn setup_match_scene(
     let terrain_mesh = meshes.add(build_terrain_mesh(world));
     let terrain_mat = materials.add(StandardMaterial {
         base_color: Color::WHITE,
-        perceptual_roughness: 0.95,
+        // A matte, non-metallic ground response keeps vertex-painted terrain natural
+        // while allowing the directional key light to describe slopes and craters.
+        perceptual_roughness: 0.92,
         metallic: 0.0,
+        reflectance: 0.12,
         ..default()
     });
     let terrain_root = commands.spawn((
@@ -544,6 +547,28 @@ fn setup_match_scene(
             if t == Terrain::Urban && hash2(x, z) % 5 == 0 {
                 static_parts.push(Part { shape: Shape::Box, color: [0.38, 0.39, 0.40], emissive: 0.0, pos: Vec3::new(x as f32 + 0.35, 0.22, z as f32 + 0.3), rot: Vec3::new(0.0, 0.4, 0.0), scale: Vec3::new(0.5, 0.44, 0.18) });
                 static_parts.push(Part { shape: Shape::Box, color: [0.28, 0.29, 0.30], emissive: 0.0, pos: Vec3::new(x as f32 + 0.65, 0.10, z as f32 + 0.7), rot: Vec3::new(0.1, -0.3, 0.2), scale: Vec3::new(0.32, 0.20, 0.28) });
+            }
+
+            // Original rock scatter gives rough ground and ridge lines a readable,
+            // irregular silhouette instead of leaving the whole map as a flat color tile.
+            if (t == Terrain::Rough || t == Terrain::Ridge) && hash2(x, z) % 9 == 0 {
+                let seed = hash2(z, x);
+                let sx = x as f32 + 0.22 + (seed % 55) as f32 * 0.01;
+                let sz = z as f32 + 0.22 + (hash2(x + 17, z + 31) % 55) as f32 * 0.01;
+                let rock = if t == Terrain::Ridge { [0.34, 0.33, 0.31] } else { [0.29, 0.28, 0.25] };
+                let yaw = (seed % 100) as f32 * 0.0628;
+                static_parts.push(Part {
+                    shape: Shape::Sphere, color: rock, emissive: 0.0,
+                    pos: Vec3::new(sx, 0.16, sz), rot: Vec3::new(0.08, yaw, 0.12),
+                    scale: Vec3::new(0.34 + (seed % 20) as f32 * 0.012, 0.22, 0.28 + (seed % 17) as f32 * 0.014),
+                });
+                if seed % 3 == 0 {
+                    static_parts.push(Part {
+                        shape: Shape::Sphere, color: [rock[0] * 0.82, rock[1] * 0.82, rock[2] * 0.82], emissive: 0.0,
+                        pos: Vec3::new(sx + 0.18, 0.11, sz + 0.13), rot: Vec3::new(0.0, yaw + 0.4, 0.0),
+                        scale: Vec3::new(0.19, 0.14, 0.16),
+                    });
+                }
             }
         }
     }
