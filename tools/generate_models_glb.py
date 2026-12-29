@@ -321,6 +321,53 @@ def build_models():
         b.box((r, 4.2, -0.22), (0.06, 1.8, 0.05), rot=(-0.2, 0, 0), mat=4)
     manifest.append(b.write_glb(OUT / "radar_station.glb"))
 
+    # 9. Hardened command headquarters with comms mast and protected entrance.
+    b = Builder("Command_HQ_Brigade", mats_for("b"))
+    b.box((0, 0.18, 0), (5.2, 0.36, 4.8), mat=2)
+    b.box((0, 0.82, 0.1), (4.4, 1.05, 3.8), mat=0)
+    b.box((0, 1.48, -0.15), (3.7, 0.34, 3.1), mat=3)
+    b.box((0, 1.82, -0.15), (2.2, 0.42, 1.8), mat=0)
+    b.box((0, 1.72, 1.98), (1.8, 0.72, 0.10), mat=1)  # armored entrance
+    for x in (-1.45, -0.75, 0.75, 1.45):
+        b.box((x, 1.05, -1.84), (0.34, 0.42, 0.06), mat=5)  # observation glass
+    for x in (-1.5, 1.5):
+        b.box((x, 1.52, 0.2), (0.14, 0.46, 0.14), mat=1)  # roof corner piers
+    b.cyl((0, 2.55, -0.3), 0.055, 0.045, 1.1, mat=1)
+    b.cyl((0, 3.12, -0.3), 0.22, 0.22, 0.06, mat=4)
+    for x in (-1.2, 1.2):
+        b.box((x, 1.55, -0.2), (0.52, 0.18, 0.7), mat=1)  # roof HVAC
+    manifest.append(b.write_glb(OUT / "command_hq_brigade.glb"))
+
+    # 10. Armored vehicle production hall with recessed bay and overhead gantry.
+    b = Builder("Armor_Factory_Brigade", mats_for("b"))
+    b.box((0, 0.16, 0), (7.0, 0.32, 6.0), mat=2)
+    b.box((0, 1.45, 0.15), (6.2, 2.35, 5.2), mat=0)
+    b.box((0, 2.68, 0.15), (6.5, 0.18, 5.45), mat=3)
+    b.box((0, 1.0, 2.78), (3.5, 1.55, 0.12), mat=1)  # hangar opening
+    b.box((0, 1.85, 2.88), (3.65, 0.12, 0.10), mat=4)  # bay warning strip
+    for x in (-2.35, 2.35):
+        b.box((x, 1.4, 2.65), (0.18, 2.1, 0.28), mat=3)
+        b.box((x, 2.65, -2.25), (0.16, 0.35, 0.16), mat=1)
+    b.box((0, 2.95, 0.15), (4.8, 0.12, 0.12), mat=1)  # gantry beam
+    for x in (-1.8, 1.8):
+        b.box((x, 2.55, 0.15), (0.12, 0.82, 0.12), mat=1)
+    for x in (-2.1, -1.4, 1.4, 2.1):
+        b.box((x, 2.35, -1.65), (0.38, 0.20, 0.50), mat=1)  # roof vents
+    manifest.append(b.write_glb(OUT / "armor_factory_brigade.glb"))
+
+    # 11. Twin-module power station with exhaust stacks and protected cable ducts.
+    b = Builder("Energy_Plant_Brigade", mats_for("b"))
+    b.box((0, 0.16, 0), (5.0, 0.32, 4.6), mat=2)
+    b.box((0, 0.78, 0.2), (4.1, 1.0, 3.5), mat=0)
+    for x in (-1.0, 1.0):
+        b.cyl((x, 1.45, -0.2), 0.58, 0.58, 1.25, seg=16, mat=1)
+        b.cyl((x, 2.10, -0.2), 0.48, 0.48, 0.08, seg=16, mat=4)
+        b.cyl((x, 2.42, -0.2), 0.10, 0.08, 0.62, mat=1)
+        b.box((x, 0.78, 1.05), (0.76, 0.38, 0.12), mat=3)
+    b.box((0, 0.55, 1.92), (3.2, 0.18, 0.12), mat=4)
+    b.box((0, 0.38, -1.65), (3.4, 0.16, 0.22), mat=1)
+    manifest.append(b.write_glb(OUT / "energy_plant_brigade.glb"))
+
     (OUT / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     print("Exported", len(manifest), "procedural low-poly GLB models to", OUT)
 
