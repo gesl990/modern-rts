@@ -49,7 +49,7 @@ impl FogOfWar {
 
     /// Recompute visibility from `(cell_x, cell_z, effective_radius_cells)` sources.
     pub fn update(&mut self, team: usize, tick: u32, sources: &[(i32, i32, i32)]) {
-        if team >= 2 {
+        if team >= MAX_FOG_TEAMS {
             return;
         }
         self.scratch.fill(false);
