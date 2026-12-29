@@ -358,9 +358,9 @@ fn page_single(p: &mut ChildSpawnerCommands, ms: &MenuState, icons: &IconBank) {
         for f in [Faction::HeavyBrigade, Faction::Swarm] {
             let active = ms.faction == f;
             let badge = if f == Faction::HeavyBrigade { "f_0" } else { "f_1" };
-            row.spawn(btn_base(UiAction::PickFaction(f), 248.0, 108.0, active)).with_children(|c| {
+            row.spawn(btn_base(UiAction::PickFaction(f), 248.0, 76.0, active)).with_children(|c| {
                 c.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8.0), ..default() }).with_children(|r| {
-                    r.spawn((ImageNode::new(icons.get(badge)), Node { width: px(44.0), height: px(44.0), ..default() }));
+                    r.spawn((ImageNode::new(icons.get(badge)), Node { width: px(32.0), height: px(32.0), ..default() }));
                     r.spawn(bold_text(f.name_zh(), 15.0, TEXT_MAIN));
                 });
                 c.spawn(text(f.doctrine_zh(), 11.5, TEXT_DIM)).insert(Node { max_width: px(220.0), ..default() });
@@ -414,7 +414,16 @@ fn page_single(p: &mut ChildSpawnerCommands, ms: &MenuState, icons: &IconBank) {
                                 Terrain::Bridge => Color::srgb(0.78, 0.70, 0.53),
                                 Terrain::Urban => Color::srgb(0.55, 0.55, 0.51),
                             };
-                            line.spawn((Node { width: px(6.0), height: px(6.0), ..default() }, BackgroundColor(color)));
+                            let sx = x * crate::core::MAP_W / SAMPLES;
+                            let sz = z * crate::core::MAP_H / SAMPLES;
+                            let spawns = crate::sim::player_spawn_cells(ms.map_id);
+                            let marked = spawns.iter().any(|&(cx, cz)| {
+                                (cx as i32 - sx as i32).abs() < 2 && (cz as i32 - sz as i32).abs() < 2
+                            });
+                            line.spawn((
+                                Node { width: px(6.0), height: px(6.0), ..default() },
+                                BackgroundColor(if marked { CYAN } else { color }),
+                            ));
                         }
                     });
             }
@@ -422,7 +431,8 @@ fn page_single(p: &mut ChildSpawnerCommands, ms: &MenuState, icons: &IconBank) {
         row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(4.0), ..default() })
             .with_children(|legend| {
                 legend.spawn(bold_text("战区地形预览", 15.0, TEXT_MAIN));
-                legend.spawn(text("河流 · 道路 · 高地 · 城区", 12.0, TEXT_DIM));
+                legend.spawn(text("蓝色标记 · 双方出生区", 12.0, CYAN));
+                legend.spawn(text("水域 / 道路 / 高地 / 城区", 12.0, TEXT_DIM));
                 legend.spawn(text("地形来自当前地图的模拟网格", 11.0, TEXT_DIM));
             });
     });
