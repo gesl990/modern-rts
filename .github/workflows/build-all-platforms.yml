@@ -2,7 +2,7 @@ name: Build All Platforms
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'feature/**' ]
     tags: [ 'v*' ]
   pull_request:
   workflow_dispatch:
@@ -34,6 +34,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-xcb-dev libxrandr-dev libxcursor-dev libxi-dev pkg-config
+      - name: Generate and validate original procedural GLB assets
+        run: |
+          python3 tools/generate_models_glb.py
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          manifest = json.loads(Path("assets/models/glb/manifest.json").read_text(encoding="utf-8"))
+          assert len(manifest) == 11, f"expected 11 generated models, found {len(manifest)}"
+          assert all(item["vertices"] > 0 and item["triangles"] > 0 for item in manifest)
+          print(f"Validated {len(manifest)} original GLB models")
+          PY
       - name: Run simulation, pathfinding, fog, combat & UDP lockstep tests
         run: cargo test
 
