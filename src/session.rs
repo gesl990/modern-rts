@@ -6,7 +6,6 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy::time::Real;
 
-use crate::core::pathfind::formation_offsets;
 use crate::core::{sub_from_cell, MAP_H, MAP_W, SUB};
 use crate::net::LanManager;
 use crate::rules::defs::{hq_for_faction, BuildingKind, Faction, UnitKind};
@@ -238,15 +237,12 @@ pub fn formation_move_cmd(unit_ids: &[u32], x: i32, z: i32, attack_move: bool) -
 }
 
 pub fn issue_group_move(pending: &mut PendingCmds, unit_ids: &[u32], x: i32, z: i32, attack_move: bool) {
-    let offs = formation_offsets(unit_ids.len());
-    // Batch units in groups of 4 with nearby offsets so sim `Move` waypoints stay simple.
-    // Better: each unit gets its own Cmd with its offset cell (IDs bounded, command rate tiny).
-    for (i, &id) in unit_ids.iter().enumerate() {
-        let (dx, dz) = offs[i % offs.len()];
-        let tx = (x + dx).clamp(1, MAP_W as i32 - 2);
-        let tz = (z + dz).clamp(1, MAP_H as i32 - 2);
-        pending.0.push(Cmd::Move { units: vec![id], x: tx, z: tz, attack_move });
-    }
+    if unit_ids.is_empty() { return; }
+    // Emit one batched Cmd::Move: SimWorld::apply_cmd already expands deterministic formation_offsets
+    // for every unit ID. Keeping IDs in one command keeps LAN UDP JSON datagrams compact.
+    let tx = x.clamp(1, MAP_W as i32 - 2);
+    let tz = z.clamp(1, MAP_H as i32 - 2);
+    pending.0.push(Cmd::Move { units: unit_ids.to_vec(), x: tx, z: tz, attack_move });
 }
 
 /// Setup initial world on entering Match phase, including optional automated demo scenarios.
@@ -487,4 +483,24 @@ fn apply_strike_demo(world: &mut SimWorld, team: u8, rig: &mut CameraRig) {
     world.recompute_power_and_fog();
     rig.target = Vec3::new(42.0, 0.0, 50.0);
     rig.zoom = 40.0;
+}
+
+#[cfg(test)]
+mod group_move_batch_tests {
+    use super::*;
+
+    #[test]
+    fn group_move_emits_single_compact_command_for_large_group() {
+        let mut pending = PendingCmds::default();
+        let ids: Vec<u32> = (1..=60).collect();
+        issue_group_move(&mut pending, &ids, 36, 40, true);
+        assert_eq!(pending.0.len(), 1, "group move must be batched into one command");
+        match &pending.0[0] {
+            Cmd::Move { units, x, z, attack_move } => {
+                assert_eq!(units.len(), 60);
+                assert_eq!((*x, *z, *attack_move), (36, 40, true));
+            }
+            other => panic!("expected Cmd::Move, got {other:?}"),
+        }
+    }
 }

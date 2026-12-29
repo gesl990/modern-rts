@@ -3,8 +3,7 @@
 use bevy::prelude::*;
 use bevy::ui::BorderColor;
 
-use crate::rules::defs::{hq_for_faction, is_mcv};
-use crate::rules::defs::{BuildingKind, WeaponKind};
+use crate::rules::defs::{is_mcv, BuildingKind, WeaponKind};
 use crate::rules::orders::Cmd;
 use crate::session::{
     issue_group_move, AppPhase, BuildPlacement, CameraRig, GameSim, LanSessionResource, LocalSelection,
@@ -118,7 +117,7 @@ fn find_entity_near(sim: &GameSim, x: f32, z: f32, own_only: bool) -> Option<u32
     if best.is_some() { return best.map(|(id, _)| id); }
     for b in sim.world.buildings.iter().flatten().filter(|b| b.hp > 0) {
         if own_only && b.team != sim.local_team { continue; }
-        if b.team != sim.local_team && !sim.world.fog.cell_visible(sim.local_team as usize, b.x, b.z) { continue; }
+        if b.team != sim.local_team && !sim.world.building_visible_to(b, sim.local_team) { continue; }
         let d = b.kind.def();
         if (x - (b.x as f32 + d.w as f32 * 0.5)).abs() <= d.w as f32 * 0.55 && (z - (b.z as f32 + d.h as f32 * 0.5)).abs() <= d.h as f32 * 0.55 {
             return Some(b.id);
@@ -188,6 +187,12 @@ fn keyboard_camera_and_shortcuts(
     lan: Option<Res<LanSessionResource>>,
     mut next_phase: ResMut<NextState<AppPhase>>,
 ) {
+    let selected_has_units = sim.as_ref().map_or(false, |s| {
+        local_sel.0.iter().any(|&id| s.world.unit(id).map_or(false, |u| u.team == s.local_team && u.hp > 0))
+    });
+    let selected_has_mcv = sim.as_ref().map_or(false, |s| {
+        local_sel.0.iter().any(|&id| s.world.unit(id).map_or(false, |u| u.team == s.local_team && is_mcv(u.kind)))
+    });
     if mode.0 == SelectionMode::Normal {
         let dt = time.delta_secs();
         let speed = (rig.zoom * 0.75).clamp(12.0, 40.0) * dt;
@@ -195,10 +200,10 @@ fn keyboard_camera_and_shortcuts(
         let right = Vec3::new(rig.yaw.cos(), 0.0, -rig.yaw.sin());
         let mut mv = Vec3::ZERO;
         if keys.pressed(KeyCode::KeyW) || keys.pressed(KeyCode::ArrowUp) { mv += forward; }
-        if keys.pressed(KeyCode::KeyS) && local_sel.0.is_empty() { mv -= forward; }
+        if keys.pressed(KeyCode::KeyS) && !selected_has_units { mv -= forward; }
         if keys.pressed(KeyCode::ArrowDown) { mv -= forward; }
-        if keys.pressed(KeyCode::KeyD) || keys.pressed(KeyCode::ArrowRight) { mv += right; }
-        if keys.pressed(KeyCode::KeyA) && local_sel.0.is_empty() { mv -= right; }
+        if (keys.pressed(KeyCode::KeyD) && !selected_has_mcv) || keys.pressed(KeyCode::ArrowRight) { mv += right; }
+        if keys.pressed(KeyCode::KeyA) && !selected_has_units { mv -= right; }
         if keys.pressed(KeyCode::ArrowLeft) { mv -= right; }
         rig.target += mv.normalize_or_zero() * speed;
         if keys.pressed(KeyCode::KeyQ) { rig.yaw += dt * 1.4; }
@@ -227,7 +232,7 @@ fn keyboard_camera_and_shortcuts(
         }
     }
 
-    if keys.just_pressed(KeyCode::KeyA) && !local_sel.0.is_empty() {
+    if keys.just_pressed(KeyCode::KeyA) && selected_has_units {
         mode.0 = SelectionMode::AttackMove;
     }
     if keys.just_pressed(KeyCode::KeyS) {
@@ -354,9 +359,21 @@ fn pointer_and_touch_input(
     if let Some(cur) = window.cursor_position() {
         if mouse.just_pressed(MouseButton::Left) {
             if !layout::ui_blocks_point(cur, ww, wh) {
-                drag.start = cur;
-                drag.current = cur;
-                drag.active = true;
+                if build.0.is_some() || aim.0.is_some() {
+                    // Desktop build / support-skill placement happens on left click on the map.
+                    if let Some(g) = screen_to_ground(cam, gt, cur, 0.0) {
+                        if let Some((cmd, keep_build)) = plan_build_or_power_command(&sim.world, sim.local_team, build.0, aim.0, g.x, g.z, shift) {
+                            pending.0.push(cmd);
+                            if !keep_build { build.0 = None; }
+                            aim.0 = None;
+                        }
+                    }
+                    drag.active = false;
+                } else {
+                    drag.start = cur;
+                    drag.current = cur;
+                    drag.active = true;
+                }
             }
         }
         if drag.active {
@@ -422,6 +439,79 @@ fn handle_select_at(x: f32, z: f32, additive: bool, sim: &GameSim, local_sel: &m
     } else if !additive { local_sel.0.clear(); }
 }
 
+/// Pure planner shared by desktop mouse click and touch tap for placement/support skills.
+/// Returns `(cmd, keep_build_mode)`; SimWorld::apply_cmd performs authoritative validation & cost deduction.
+pub fn plan_build_or_power_command(
+    _world: &crate::sim::SimWorld,
+    _local_team: u8,
+    build: Option<BuildingKind>,
+    aim: Option<u8>,
+    gx: f32,
+    gz: f32,
+    keep_build: bool,
+) -> Option<(Cmd, bool)> {
+    let cx = (gx as i32).clamp(0, crate::core::MAP_W as i32 - 1);
+    let cz = (gz as i32).clamp(0, crate::core::MAP_H as i32 - 1);
+    if let Some(kind) = build {
+        return Some((Cmd::PlaceBuilding { kind, x: cx, z: cz }, keep_build));
+    }
+    if let Some(power) = aim {
+        return Some((Cmd::SupportPower { power, x: cx, z: cz }, false));
+    }
+    None
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TouchTapPlan {
+    SelectAt,
+    ContextOrder { gx: f32, gz: f32, force_attack: bool },
+}
+
+fn tapped_own_entity(world: &crate::sim::SimWorld, local_team: u8, x: f32, z: f32) -> bool {
+    for u in world.units.iter().flatten().filter(|u| u.hp > 0 && u.team == local_team) {
+        let ux = u.x as f32 / crate::core::SUB as f32;
+        let uz = u.z as f32 / crate::core::SUB as f32;
+        let r = if u.air { 1.6 } else { 1.15 };
+        if ((ux - x).powi(2) + (uz - z).powi(2)).sqrt() <= r { return true; }
+    }
+    for b in world.buildings.iter().flatten().filter(|b| b.hp > 0 && b.team == local_team) {
+        let d = b.kind.def();
+        if (x - (b.x as f32 + d.w as f32 * 0.5)).abs() <= d.w as f32 * 0.55
+            && (z - (b.z as f32 + d.h as f32 * 0.5)).abs() <= d.h as f32 * 0.55
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Touch single-tap rules: tapping own unit/building selects it; tapping ground/enemy with own
+/// units selected issues a context order (move / attack). Matches AGENTS.md mobile controls.
+pub fn plan_touch_tap(
+    world: &crate::sim::SimWorld,
+    local_team: u8,
+    local_sel: &[u32],
+    gx: f32,
+    gz: f32,
+    attack_move_mode: bool,
+    force_attack: bool,
+) -> TouchTapPlan {
+    if attack_move_mode || force_attack {
+        return TouchTapPlan::ContextOrder { gx, gz, force_attack: true };
+    }
+    if tapped_own_entity(world, local_team, gx, gz) {
+        return TouchTapPlan::SelectAt;
+    }
+    let own_units_exist = local_sel.iter().any(|&id| {
+        world.unit(id).map_or(false, |u| u.team == local_team && u.hp > 0)
+    });
+    if own_units_exist {
+        TouchTapPlan::ContextOrder { gx, gz, force_attack: false }
+    } else {
+        TouchTapPlan::SelectAt
+    }
+}
+
 fn handle_primary_tap(
     p: Vec2, cam: &Camera, gt: &GlobalTransform, sim: &GameSim,
     pending: &mut PendingCmds, local_sel: &mut LocalSelection,
@@ -429,34 +519,57 @@ fn handle_primary_tap(
     attack_ground: bool,
 ) {
     let Some(g) = screen_to_ground(cam, gt, p, 0.0) else { return };
-    if let Some(kind) = build.0 {
-        let (cx, cz) = (g.x as i32, g.z as i32);
-        let own_built: Vec<u32> = sim.world.buildings.iter().flatten()
-            .filter(|b| b.team == sim.local_team && b.completed()).map(|b| b.id).collect();
-        let can_place = own_built.len() > 0 || kind == BuildingKind::EnergyPlant || kind == BuildingKind::FusionCell;
-        let _ = hq_for_faction;
-        if can_place {
-            pending.0.push(Cmd::PlaceBuilding { kind, x: cx, z: cz });
-            // Placement cleared via UI feedback after check; keep placement sticky if Shift not needed -> clear for touch friendliness.
-            build.0 = None;
-        }
-        return;
-    }
-    if let Some(power) = aim.0 {
-        let cx = (g.x as i32).clamp(0, 71);
-        let cz = (g.z as i32).clamp(0, 71);
-        pending.0.push(Cmd::SupportPower { power, x: cx, z: cz });
+    if let Some((cmd, keep_build)) = plan_build_or_power_command(&sim.world, sim.local_team, build.0, aim.0, g.x, g.z, false) {
+        pending.0.push(cmd);
+        if !keep_build { build.0 = None; }
         aim.0 = None;
         return;
     }
-    if mode.0 == SelectionMode::AttackMove {
-        issue_context_command(sim, local_sel, g.x, g.z, pending, true);
-        mode.0 = SelectionMode::Normal;
-        return;
+    match plan_touch_tap(&sim.world, sim.local_team, &local_sel.0, g.x, g.z, mode.0 == SelectionMode::AttackMove, attack_ground) {
+        TouchTapPlan::ContextOrder { gx, gz, force_attack } => {
+            issue_context_command(sim, local_sel, gx, gz, pending, force_attack);
+            if mode.0 != SelectionMode::Normal { mode.0 = SelectionMode::Normal; }
+        }
+        TouchTapPlan::SelectAt => handle_select_at(g.x, g.z, false, sim, local_sel),
     }
-    if attack_ground {
-        issue_context_command(sim, local_sel, g.x, g.z, pending, true);
-        return;
+}
+
+#[cfg(test)]
+mod input_planner_tests {
+    use super::*;
+    use crate::sim::{MatchConfig, SimWorld};
+
+    #[test]
+    fn placement_and_support_planner_emits_commands_on_click() {
+        let world = SimWorld::new(MatchConfig::default());
+        let (cmd, keep) = plan_build_or_power_command(&world, 0, Some(BuildingKind::EnergyPlant), None, 20.4, 22.8, true).unwrap();
+        assert!(matches!(cmd, Cmd::PlaceBuilding { kind: BuildingKind::EnergyPlant, x: 20, z: 22 }));
+        assert!(keep, "shift build keeps placement mode");
+
+        let (cmd, keep) = plan_build_or_power_command(&world, 0, None, Some(0), 30.0, 31.0, false).unwrap();
+        assert!(matches!(cmd, Cmd::SupportPower { power: 0, x: 30, z: 31 }));
+        assert!(!keep);
+
+        assert!(plan_build_or_power_command(&world, 0, None, None, 20.0, 20.0, false).is_none());
     }
-    handle_select_at(g.x, g.z, false, sim, local_sel);
+
+    #[test]
+    fn touch_tap_moves_selected_units_to_ground_and_selects_own_unit() {
+        let world = SimWorld::new(MatchConfig::default());
+        let (uid, ux, uz) = world.units.iter().flatten()
+            .find(|u| u.team == 0 && u.hp > 0)
+            .map(|u| (u.id, u.x as f32 / crate::core::SUB as f32, u.z as f32 / crate::core::SUB as f32))
+            .expect("initial world has team 0 units");
+
+        assert_eq!(plan_touch_tap(&world, 0, &[uid], ux, uz, false, false), TouchTapPlan::SelectAt);
+        assert_eq!(
+            plan_touch_tap(&world, 0, &[uid], 41.0, 43.0, false, false),
+            TouchTapPlan::ContextOrder { gx: 41.0, gz: 43.0, force_attack: false }
+        );
+        assert_eq!(plan_touch_tap(&world, 0, &[], 41.0, 43.0, false, false), TouchTapPlan::SelectAt);
+        assert_eq!(
+            plan_touch_tap(&world, 0, &[uid], 41.0, 43.0, true, false),
+            TouchTapPlan::ContextOrder { gx: 41.0, gz: 43.0, force_attack: true }
+        );
+    }
 }

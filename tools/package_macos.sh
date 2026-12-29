@@ -28,7 +28,8 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
 cp "$BIN_SRC" "$APP_BUNDLE/Contents/MacOS/modern_rts"
 chmod 755 "$APP_BUNDLE/Contents/MacOS/modern_rts"
-cp -R assets "$APP_BUNDLE/Contents/Resources/assets"
+mkdir -p "$APP_BUNDLE/Contents/Resources/assets"
+cp -R assets/icons assets/fonts assets/audio assets/brand "$APP_BUNDLE/Contents/Resources/assets/"
 cp assets/fonts/OFL.txt "$APP_BUNDLE/Contents/Resources/FONT-LICENSE-OFL.txt"
 
 # Generate .icns from the original 1024x1024 app icon.
@@ -49,7 +50,6 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 <dict>
   <key>CFBundleName</key><string>IronFrontier</string>
   <key>CFBundleDisplayName</key><string>铁原前线：钢铁与算法</string>
-  <key>CFBundleName</key><string>铁原前线：钢铁与算法</string>
   <key>CFBundleExecutable</key><string>modern_rts</string>
   <key>CFBundleIdentifier</key><string>com.gesl990.ironfrontier</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -62,10 +62,14 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+# Ad-hoc re-sign bundle after packaging so Apple Silicon loader has a consistent signature.
+codesign --force --deep --sign - "$APP_BUNDLE" 2>/dev/null || true
+
 cat > "$PKG_ROOT/启动铁原前线.command" <<'CMD'
 #!/bin/zsh
 cd "$(dirname "$0")"
-open "IronFrontier.app"
+xattr -cr "IronFrontier.app" 2>/dev/null || true
+open "IronFrontier.app" || "./IronFrontier.app/Contents/MacOS/modern_rts"
 CMD
 chmod 755 "$PKG_ROOT/启动铁原前线.command"
 

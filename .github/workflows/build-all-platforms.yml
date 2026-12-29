@@ -2,9 +2,10 @@ name: Build All Platforms
 
 on:
   push:
-    branches: [ main, 'feature/**' ]
+    branches: [ main ]
     tags: [ 'v*' ]
   pull_request:
+    branches: [ main ]
   workflow_dispatch:
     inputs:
       only:
@@ -15,6 +16,10 @@ on:
 
 permissions:
   contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -91,7 +96,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path stage | Out-Null
           Copy-Item target/${{ matrix.target }}/release/modern_rts.exe stage/
-          Copy-Item assets stage/assets -Recurse
+          New-Item -ItemType Directory -Force -Path stage/assets | Out-Null
+          Copy-Item assets/icons, assets/fonts, assets/audio, assets/brand stage/assets/ -Recurse
           Copy-Item README.md stage/
           Compress-Archive -Path stage/* -DestinationPath IronFrontier-windows-x64.zip
       - name: Package macOS .app zip
@@ -107,7 +113,8 @@ jobs:
         run: |
           mkdir -p stage/IronFrontier-linux-x64
           cp target/${{ matrix.target }}/release/modern_rts stage/IronFrontier-linux-x64/
-          cp -R assets stage/IronFrontier-linux-x64/assets
+          mkdir -p stage/IronFrontier-linux-x64/assets
+          cp -R assets/icons assets/fonts assets/audio assets/brand stage/IronFrontier-linux-x64/assets/
           cp README.md stage/IronFrontier-linux-x64/
           printf '#!/bin/sh\ncd "$(dirname "$0")"\n./modern_rts\n' > stage/IronFrontier-linux-x64/run.sh
           chmod +x stage/IronFrontier-linux-x64/run.sh stage/IronFrontier-linux-x64/modern_rts
@@ -207,6 +214,8 @@ jobs:
             mkdir -p "android/app/src/main/jniLibs/$abi"
             cp "jni-tmp/jniLibs-$abi/libmodern_rts.so" "android/app/src/main/jniLibs/$abi/libmodern_rts.so"
           done
+          # Exclude unused bulk textures/models from packaged APK assets (runtime loads icons/fonts/audio only).
+          rm -rf assets/terrain assets/models assets/ui
           cd android
           gradle wrapper --gradle-version 8.9 --distribution-type bin
           chmod +x ./gradlew
@@ -275,7 +284,7 @@ jobs:
 
   release:
     name: Attach all platforms to GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v') && inputs.only == ''
+    if: always() && startsWith(github.ref, 'refs/tags/v') && inputs.only == ''
     needs: [test, desktop, android, ios]
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -285,10 +294,18 @@ jobs:
         with:
           path: packages
       - name: Publish GitHub Release assets
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          find packages -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.apk' \) -exec cp {} . \;
-          ls -lh
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME — 铁原前线：钢铁与算法" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" *.zip *.tar.gz *.apk --clobber
+          mkdir -p stage
+          find packages -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.apk' \) -exec cp {} stage/ \;
+          ls -lh stage/
+          shopt -s nullglob
+          FILES=(stage/*.zip stage/*.tar.gz stage/*.apk)
+          if [ ${#FILES[@]} -eq 0 ]; then
+            echo "ERROR: no platform packages were produced; refusing to create empty Release."
+            exit 1
+          fi
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --target "$GITHUB_SHA" --title "$GITHUB_REF_NAME — 铁原前线：钢铁与算法" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" "${FILES[@]}" --clobber

@@ -846,7 +846,7 @@ fn sync_units_and_buildings(
         let ix = (u.prev_x as f32 + (u.x - u.prev_x) as f32 * sim.alpha) / SUB as f32;
         let iz = (u.prev_z as f32 + (u.z - u.prev_z) as f32 * sim.alpha) / SUB as f32;
         let ud = u.kind.def();
-        let hover = crate::view::models::unit_model(u.kind, u.team).hover_y;
+        let hover = crate::view::models::unit_hover_y(u.kind);
         let gy = if u.air { hover } else { if world.grid.get_terrain(cell_from_sub(u.x), cell_from_sub(u.z)) == Terrain::Bridge { 0.11 } else { cell_ground_height(world, cell_from_sub(u.x), cell_from_sub(u.z)).max(0.0) + 0.03 } };
 
         let vx = (u.x - u.prev_x) as f32;
@@ -886,12 +886,9 @@ fn sync_units_and_buildings(
     for b in world.buildings.iter().flatten() {
         if b.hp <= 0 { continue; }
         let Some(view) = vmap.buildings.get(&b.id) else { continue };
-        let d = b.kind.def();
         let mut vis = Visibility::Visible;
         if b.team != local_team {
-            let cx = b.x + d.w as i32 / 2;
-            let cz = b.z + d.h as i32 / 2;
-            if world.fog.vis_at(local_team as usize, cx, cz) == UNSEEN { vis = Visibility::Hidden; }
+            if !world.building_visible_to(b, local_team) { vis = Visibility::Hidden; }
         }
         let p = if b.completed() { 1.0 } else { (b.progress as f32 / b.total_build.max(1) as f32).clamp(0.15, 0.98) };
         let base_pos = building_world_pos(world, b);
