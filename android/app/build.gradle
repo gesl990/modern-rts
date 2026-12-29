@@ -1,0 +1,44 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'org.ironfrontier.game'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "org.ironfrontier.game"
+        minSdk 26
+        targetSdk 34
+        versionCode 3
+        versionName "0.3.0"
+
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            debuggable false
+        }
+        debug {
+            minifyEnabled false
+            debuggable true
+        }
+    }
+
+    // Prebuilt Rust cdylib produced by cargo-ndk into android/app/src/main/jniLibs.
+    sourceSets {
+        main {
+            jniLibs.srcDirs = ['src/main/jniLibs']
+            // Packages repository assets/ straight into APK assets/ (icons/, fonts/, audio/, models/).
+            assets.srcDirs = ['../../assets']
+        }
+    }
+
+    packagingOptions {
+        jniLibs.useLegacyPackaging = true
+    }
+}

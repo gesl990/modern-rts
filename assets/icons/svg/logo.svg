@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#13253a"/>
+      <stop offset="100%" stop-color="#0b1420"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#5ff2e2" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#5ff2e2" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="2" y="2" width="124" height="124" rx="16" fill="url(#bg)" stroke="#5ff2e2" stroke-opacity="0.45" stroke-width="2"/>
+  <line x1="32" y1="10" x2="32" y2="118" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1"/><line x1="10" y1="32" x2="118" y2="32" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1"/><line x1="64" y1="10" x2="64" y2="118" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1"/><line x1="10" y1="64" x2="118" y2="64" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1"/><line x1="96" y1="10" x2="96" y2="118" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1"/><line x1="10" y1="96" x2="118" y2="96" stroke="#ffffff" stroke-opacity="0.05" stroke-width="1"/>
+  <circle cx="64" cy="64" r="50" fill="url(#glow)"/>
+  <circle cx="64" cy="64" r="46" fill="none" stroke="#5ff2e2" stroke-opacity="0.22" stroke-width="2" stroke-dasharray="18 8 4 8"/>
+  
+    <path d="M6 26 L6 6 L26 6" fill="none" stroke="#5ff2e2" stroke-width="3" stroke-linecap="square"/>
+    <path d="M102 6 L122 6 L122 26" fill="none" stroke="#5ff2e2" stroke-width="3" stroke-linecap="square"/>
+    <path d="M6 102 L6 122 L26 122" fill="none" stroke="#5ff2e2" stroke-width="3" stroke-linecap="square"/>
+    <path d="M102 122 L122 122 L122 102" fill="none" stroke="#5ff2e2" stroke-width="3" stroke-linecap="square"/>
+    
+  <g stroke-linejoin="round" stroke-linecap="round"><polygon points="22,84 64,20 106,84 90,84 64,44 38,84" fill="none" stroke="#5ff2e2" stroke-width="6"/><circle cx="64" cy="72" r="10" fill="#3bb5ff" stroke="#ffffff" stroke-width="2"/></g>
+  <rect x="38" y="115" width="52" height="4" rx="2" fill="#5ff2e2" fill-opacity="0.85"/>
+</svg>

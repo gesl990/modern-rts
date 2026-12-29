@@ -1,152 +1,229 @@
-name: Build Native Apps (Win / macOS / Linux / Android / iOS)
+name: Build All Platforms
 
 on:
   push:
-    branches: [ "main" ]
-    tags: [ "v*" ]
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 env:
-  APP_NAME: modern_rts
   CARGO_TERM_COLOR: always
 
 jobs:
-  # 1. Windows 原生 .exe (DirectX 12 / Vulkan)
-  build-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Build Windows Release
-        run: cargo build --release --target x86_64-pc-windows-msvc
-      - name: Package Windows Zip
-        run: |
-          mkdir release-win
-          copy target\x86_64-pc-windows-msvc\release\${{ env.APP_NAME }}.exe release-win\
-          if exist assets xcopy /E /I assets release-win\assets
-          powershell Compress-Archive -Path release-win\* -DestinationPath ${{ env.APP_NAME }}-windows-x64.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Windows-x64-Exe
-          path: ${{ env.APP_NAME }}-windows-x64.zip
-
-  # 2. macOS 通用架构 .dmg (支持 Intel x64 与 Apple Silicon M芯片，Metal 渲染)
-  build-macos:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: x86_64-apple-darwin,aarch64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
-      - name: Build Universal macOS Binary
-        run: |
-          cargo build --release --target x86_64-apple-darwin
-          cargo build --release --target aarch64-apple-darwin
-          mkdir -p AppBundle.app/Contents/MacOS
-          lipo -create \
-            target/x86_64-apple-darwin/release/${{ env.APP_NAME }} \
-            target/aarch64-apple-darwin/release/${{ env.APP_NAME }} \
-            -output AppBundle.app/Contents/MacOS/${{ env.APP_NAME }}
-          if [ -d "assets" ]; then cp -r assets AppBundle.app/Contents/MacOS/; fi
-      - name: Create macOS .dmg
-        run: |
-          hdiutil create -volname "${{ env.APP_NAME }}" -srcfolder AppBundle.app -ov -format UDZO ${{ env.APP_NAME }}-macos-universal.dmg
-      - uses: actions/upload-artifact@v4
-        with:
-          name: macOS-Universal-Dmg
-          path: ${{ env.APP_NAME }}-macos-universal.dmg
-
-  # 3. Linux 原生二进制包 (Vulkan)
-  build-linux:
+  test:
+    name: Deterministic Core Tests (Linux)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Install Bevy Linux Dependencies
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Build Linux Release
-        run: cargo build --release --target x86_64-unknown-linux-gnu
-      - name: Package Linux Tarball
-        run: |
-          mkdir -p release-linux
-          cp target/x86_64-unknown-linux-gnu/release/${{ env.APP_NAME }} release-linux/
-          if [ -d "assets" ]; then cp -r assets release-linux/; fi
-          tar -czvf ${{ env.APP_NAME }}-linux-x64.tar.gz -C release-linux .
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Linux-x64-Native
-          path: ${{ env.APP_NAME }}-linux-x64.tar.gz
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-xcb-dev libxrandr-dev libxcursor-dev libxi-dev pkg-config
+      - name: Run simulation, pathfinding, fog, combat & UDP lockstep tests
+        run: cargo test
 
-  # 4. Android 原生 .apk (ARM64 Vulkan)
-  build-android:
+  desktop:
+    name: Desktop Release (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - label: macos-arm64
+            os: macos-14
+            target: aarch64-apple-darwin
+            mac_arch: arm64
+          - label: macos-x64
+            os: macos-14
+            target: x86_64-apple-darwin
+            mac_arch: x86_64
+          - label: linux-x64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-xcb-dev libxrandr-dev libxcursor-dev libxi-dev pkg-config
+      - name: Build release binary
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: Package Windows zip
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path stage | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/modern_rts.exe stage/
+          Copy-Item assets stage/assets -Recurse
+          Copy-Item README.md stage/
+          Compress-Archive -Path stage/* -DestinationPath IronFrontier-windows-x64.zip
+      - name: Package macOS .app zip
+        if: runner.os == 'macOS'
+        env:
+          SKIP_BUILD: 1
+          BIN_PATH: target/${{ matrix.target }}/release/modern_rts
+          MACOS_ARCH: ${{ matrix.mac_arch }}
+          OUT_ZIP: ${{ github.workspace }}/IronFrontier-macos-${{ matrix.mac_arch }}.zip
+        run: bash tools/package_macos.sh
+      - name: Package Linux tar.gz
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p stage/IronFrontier-linux-x64
+          cp target/${{ matrix.target }}/release/modern_rts stage/IronFrontier-linux-x64/
+          cp -R assets stage/IronFrontier-linux-x64/assets
+          cp README.md stage/IronFrontier-linux-x64/
+          printf '#!/bin/sh\ncd "$(dirname "$0")"\n./modern_rts\n' > stage/IronFrontier-linux-x64/run.sh
+          chmod +x stage/IronFrontier-linux-x64/run.sh stage/IronFrontier-linux-x64/modern_rts
+          tar -czf IronFrontier-linux-x64.tar.gz -C stage IronFrontier-linux-x64
+      - name: Upload desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.label }}
+          path: |
+            IronFrontier-*.zip
+            IronFrontier-*.tar.gz
+          if-no-files-found: error
+
+  android:
+    name: Android Real APK (Gradle + cargo-ndk)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
+          distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
-      - name: Install Android NDK & Build Tools
-        run: sdkmanager "ndk;26.3.11579264" "build-tools;34.0.0" "platforms;android-34"
+      - name: Setup Android SDK platform 34 & NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
-      - name: Install cargo-apk
-        run: cargo install cargo-apk
-      - name: Build Android APK
-        env:
-          ANDROID_NDK_ROOT: ${{ env.ANDROID_HOME }}/ndk/26.3.11579264
-        run: cargo apk build --release --target aarch64-linux-android
-      - uses: actions/upload-artifact@v4
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - uses: gradle/actions/setup-gradle@v4
         with:
-          name: Android-Arm64-Apk
-          path: target/release/apk/*.apk
+          gradle-version: '8.9'
+      - name: Install cargo-ndk and enable bevy android-native-activity
+        run: |
+          cargo install cargo-ndk --locked
+          python3 - <<'PY'
+          p = 'Cargo.toml'
+          s = open(p, encoding='utf-8').read()
+          old = 'features = ["bevy_audio", "wav", "png"]'
+          assert old in s, 'expected bevy feature list in Cargo.toml'
+          s = s.replace(old, 'features = ["bevy_audio", "wav", "png", "android-native-activity"]')
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+      - name: Cross-compile Rust cdylib for Android ABIs
+        run: |
+          cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o android/app/src/main/jniLibs build --release --lib
+      - name: Build real APKs with Gradle
+        run: |
+          cd android
+          gradle wrapper --gradle-version 8.9 --distribution-type bin
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace
+      - name: Stage APKs (debug-signed installable + release unsigned)
+        run: |
+          mkdir -p out
+          cp android/app/build/outputs/apk/debug/app-debug.apk out/IronFrontier-android-debug-signed.apk
+          cp android/app/build/outputs/apk/release/app-release-unsigned.apk out/IronFrontier-android-release-UNSIGNED.apk
+      - name: Upload Android APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: out/*.apk
+          if-no-files-found: error
 
-  # 5. iOS 原生未签名 .ipa (Metal 渲染，支持 TrollStore / 自签名直接安装)
-  build-ios:
-    runs-on: macos-15
+  ios:
+    name: iOS Unsigned Real .app (Xcode + staticlib)
+    runs-on: macos-14
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
-      - name: Build iOS ARM64 Binary & Bundle Unsigned IPA
+      - name: Build Rust static library for iOS arm64
+        run: cargo build --release --target aarch64-apple-ios --lib
+      - name: Generate Xcode project and build unsigned .app
         run: |
-          cargo build --release --target aarch64-apple-ios
-          mkdir -p Payload/${{ env.APP_NAME }}.app
-          cp target/aarch64-apple-ios/release/${{ env.APP_NAME }} Payload/${{ env.APP_NAME }}.app/
-          if [ -d "assets" ]; then cp -r assets Payload/${{ env.APP_NAME }}.app/; fi
-          cat <<EOF > Payload/${{ env.APP_NAME }}.app/Info.plist
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://apple.com">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleExecutable</key>
-            <string>${{ env.APP_NAME }}</string>
-            <key>CFBundleIdentifier</key>
-            <string>com.modernrts.game</string>
-            <key>CFBundleName</key>
-            <string>${{ env.APP_NAME }}</string>
-            <key>CFBundlePackageType</key>
-            <string>APPL</string>
-            <key>CFBundleShortVersionString</key>
-            <string>1.0</string>
-            <key>MinimumOSVersion</key>
-            <string>15.0</string>
-            <key>UIDeviceFamily</key>
-            <array><integer>1</integer><integer>2</integer></array>
-          </dict>
-          </plist>
-          EOF
-          zip -r ${{ env.APP_NAME }}-ios-unsigned.ipa Payload
-      - uses: actions/upload-artifact@v4
+          python3 tools/gen_ios_xcodeproj.py
+          xcodebuild -project ios/IronFrontier.xcodeproj \
+            -scheme IronFrontier -configuration Release -sdk iphoneos \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+      - name: Bundle assets and package unsigned .app zip
+        run: |
+          APP="ios/build/Build/Products/Release-iphoneos/IronFrontier.app"
+          test -f "$APP/IronFrontier"
+          cp -R assets "$APP/assets"
+          STAGE="$(mktemp -d)"
+          mkdir -p "$STAGE/IronFrontier-iOS-UNSIGNED"
+          cp -R "$APP" "$STAGE/IronFrontier-iOS-UNSIGNED/IronFrontier.app"
+          cat > "$STAGE/IronFrontier-iOS-UNSIGNED/请先阅读-未签名说明.txt" <<'TXT'
+          《铁原前线：钢铁与算法》iOS 未签名 .app 包
+
+          本包是由 CI 在 macOS + Xcode 上真实交叉编译出的 arm64 iOS .app 包，但【未使用任何 Apple 开发者证书签名】，不能直接安装到 iPhone/iPad。
+
+          安装方式（任选其一）：
+          1. 有 Mac + Xcode + 自己的 Apple 开发者账号：解压 ios/IronFrontier.xcodeproj 与源码，在自己的 Xcode 中开启签名并用你的 Team 重签，直接 Run 到手机。
+          2. 已有签名证书 (.p12) 与描述文件 (.mobileprovision)：
+             - 使用 codesign / Sideloadly / AltStore / Esign 等工具对 IronFrontier.app 用你自己的证书和 Bundle ID 重签后再安装。
+          3. 如需上架 TestFlight / App Store，必须使用你自己的付费开发者证书归档签名上传。
+
+          触控与键鼠：支持单指点选/按钮、单指滑移平移视角、双指捏合缩放；外接蓝牙/键盘鼠标同样可用。局域网对战需设备处于同一 Wi-Fi 下（UDP 端口 47830）。
+          TXT
+          (cd "$STAGE" && zip -q -r "$GITHUB_WORKSPACE/IronFrontier-iOS-aarch64-UNSIGNED-app.zip" IronFrontier-iOS-UNSIGNED)
+      - name: Upload unsigned iOS .app artifact
+        uses: actions/upload-artifact@v4
         with:
-          name: iOS-Arm64-Unsigned-Ipa
-          path: ${{ env.APP_NAME }}-ios-unsigned.ipa
+          name: ios-unsigned-app
+          path: IronFrontier-iOS-aarch64-UNSIGNED-app.zip
+          if-no-files-found: error
+
+  release:
+    name: Attach all platforms to GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, desktop, android, ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+      - name: Publish GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          find packages -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.apk' \) -exec cp {} . \;
+          ls -lh
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME — 铁原前线：钢铁与算法" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" *.zip *.tar.gz *.apk --clobber

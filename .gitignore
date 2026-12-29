@@ -1,2 +1,16 @@
-/target
+/target/
+/Dist/
+/IronFrontier-*.zip
+/iron-frontier-*-packages/
+
+# Android build outputs
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/jniLibs/
+android/local.properties
+
+# IDE / OS
 .DS_Store
+*.iml
+.idea/

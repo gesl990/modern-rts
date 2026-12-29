@@ -1,10 +1,12 @@
 [package]
 name = "modern_rts"
-version = "0.1.0"
-edition = "2021"
+version = "0.3.0"
+edition = "2024"
+description = "Iron Frontier: Steel & Algorithm - original near-future deterministic RTS (Rust + Bevy 0.20)"
 
 [lib]
 name = "modern_rts"
+crate-type = ["staticlib", "cdylib", "rlib"]
 path = "src/lib.rs"
 
 [[bin]]
@@ -12,12 +14,21 @@ name = "modern_rts"
 path = "src/main.rs"
 
 [dependencies]
-bevy = "0.15"
+bevy = { version = "0.20", features = ["bevy_audio", "wav", "png"] }
 fixed = "1"
-rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Android CI enables bevy's `android-native-activity` feature on the networked CI
+# runner prior to `cargo ndk` cross-compilation (keeps offline dev lockfiles lean).
 
 [profile.dev]
 opt-level = 1
 
 [profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
 opt-level = 3

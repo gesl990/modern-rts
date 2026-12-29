@@ -1,79 +1,1103 @@
-//! 子智能体 4：全平台原生输入与 UI 界面。
-//!
-//! - 相机控制（键鼠 / 触屏捏合）
-//! - 蓝方单位点选与框选、红方目标标记、右键移动指令
-//! - 指挥室风格 HUD：资源条、目标面板、生产队列、单位详情、战术小地图
-//!
-//! 本模块只读取模拟层数据，通过 `Selected`、`MoveGoal` 组件与
-//! `FireLoiteringMunitionEvent` 事件与其它模块交互。
+//! 全中文战术指挥界面：主菜单（3D 实景背景）、单人遭遇战、局域网大厅、战术 HUD（图标卡/队列/小地图/命令栏）。
 
-mod camera;
-mod hud;
-mod input;
-mod layout;
-mod state;
-
-pub use state::MarkedTarget;
-
+use bevy::ecs::hierarchy::ChildSpawnerCommands;
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::ui_widgets::{Activate, Button};
 
-use crate::shared::FireLoiteringMunitionEvent;
-use state::{CameraFraming, PinchState, PointerState, ProductionQueue};
+use crate::assets::{BoldText, IconBank};
+use crate::input::layout;
+use crate::net::{LanManager, LanPhase, DEFAULT_LAN_PORT};
+use crate::rules::defs::{hq_for_faction, BuildingKind, Faction, UnitKind, WeaponKind};
+use crate::rules::orders::Cmd;
+use crate::session::{
+    AppPhase, BuildPlacement, CameraRig, GameSim, LanSessionResource, LocalSelection, MatchMode,
+    OrderMode, PendingMatch, SelectionMode, SupportAim,
+};
+use crate::settings::GameSettings;
 
-pub struct UiPlugin;
+const BG_DEEP: Color = Color::srgb(0.03, 0.05, 0.08);
+const BG_PANEL: Color = Color::srgba(0.055, 0.09, 0.14, 0.93);
+const BG_CARD: Color = Color::srgba(0.09, 0.14, 0.21, 0.96);
+const BG_ACTIVE: Color = Color::srgba(0.12, 0.30, 0.38, 0.98);
+const BORDER: Color = Color::srgba(0.22, 0.40, 0.54, 0.9);
+const CYAN: Color = Color::srgb(0.35, 0.9, 1.0);
+const AMBER: Color = Color::srgb(1.0, 0.72, 0.28);
+const TEXT_MAIN: Color = Color::srgb(0.9, 0.95, 0.98);
+const TEXT_DIM: Color = Color::srgb(0.6, 0.71, 0.8);
+const RED_WARN: Color = Color::srgb(1.0, 0.36, 0.32);
+const GREEN_OK: Color = Color::srgb(0.36, 0.95, 0.62);
 
-impl Plugin for UiPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_event::<FireLoiteringMunitionEvent>()
-            .init_resource::<MarkedTarget>()
-            .init_resource::<ProductionQueue>()
-            .init_resource::<PointerState>()
-            .init_resource::<PinchState>()
-            .init_resource::<CameraFraming>()
-            .add_systems(
-                Startup,
-                (layout::spawn_selection_box, hud::spawn_hud),
-            )
-            .add_systems(
-                Update,
-                (
-                    camera::camera_controls,
-                    input::pointer_input,
-                    layout::update_selection_box,
-                    hud::button_feedback,
-                    hud::button_actions,
-                    hud::advance_production_queue,
-                    hud::update_hud,
-                    hud::update_minimap,
-                )
-                    .chain(),
-            );
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MenuPage {
+    Home,
+    Single,
+    Lan,
+    Help,
+}
+
+#[derive(Resource, Clone)]
+pub struct MenuState {
+    pub page: MenuPage,
+    pub faction: Faction,
+    pub map_id: usize,
+    pub difficulty: u8,
+    pub port_str: String,
+    pub ip_str: String,
+    pub name_str: String,
+    pub focus: Option<u8>,
+    pub note: String,
+}
+
+impl Default for MenuState {
+    fn default() -> Self {
+        Self {
+            page: MenuPage::Home,
+            faction: Faction::HeavyBrigade,
+            map_id: 0,
+            difficulty: 1,
+            port_str: DEFAULT_LAN_PORT.to_string(),
+            ip_str: "127.0.0.1".into(),
+            name_str: "前线指挥官".into(),
+            focus: None,
+            note: String::new(),
+        }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::shared::{BattlefieldConfig, FactionResources, GameTick};
-    use bevy::input::mouse::MouseWheel;
-    use bevy::input::touch::Touches;
-    use bevy::MinimalPlugins;
+impl MenuState {
+    pub fn port(&self) -> u16 { self.port_str.parse::<u16>().unwrap_or(DEFAULT_LAN_PORT) }
+}
 
-    #[test]
-    fn plugin_runs_without_camera_or_window() {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .init_resource::<BattlefieldConfig>()
-            .init_resource::<FactionResources>()
-            .init_resource::<GameTick>()
-            .init_resource::<ButtonInput<KeyCode>>()
-            .init_resource::<ButtonInput<MouseButton>>()
-            .init_resource::<Touches>()
-            .add_event::<MouseWheel>()
-            .add_plugins(UiPlugin);
-        app.update();
-        app.update();
-        assert!(app.world().get_resource::<MarkedTarget>().is_some());
-        assert!(app.world().get_resource::<ProductionQueue>().is_some());
+#[derive(Component)]
+pub struct MenuRoot;
+
+#[derive(Component)]
+pub struct HudRoot;
+
+#[derive(Component, Clone)]
+pub enum UiAction {
+    GoPage(MenuPage),
+    PickFaction(Faction),
+    PickMap(usize),
+    PickDiff(u8),
+    FocusField(u8),
+    StartSingle,
+    LanHost,
+    LanDiscover,
+    LanJoin,
+    LanJoinRoom(usize),
+    LanStartMatch,
+    LanDisconnect,
+    BackToMenu,
+    SelectBuild(BuildingKind),
+    SelectSkill(u8),
+    QueueUnit(UnitKind),
+    CancelSlot { building_id: u32, slot: usize },
+    OrderStop,
+    OrderHold,
+    OrderAttackMove,
+    OrderDeploy,
+    OrderRepair,
+    OrderSell,
+    SelectAllArmy,
+}
+
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+enum HudSlot {
+    Energy, Compute, Power, Clock, Net, Tip,
+    SkillEmp, SkillRecon,
+    SelTitle, SelStats, SelState,
+    GameOverTitle, GameOverSub,
+}
+
+#[derive(Component, Clone, Copy)]
+enum CardKey {
+    Build(BuildingKind),
+    Unit(UnitKind),
+    Skill(u8),
+}
+
+#[derive(Component)]
+struct SelIconImg;
+
+#[derive(Component)]
+struct QueueContainer;
+
+#[derive(Component)]
+struct GameOverPanel;
+
+#[derive(Resource, Default)]
+struct QueueCacheSig(u64);
+
+pub struct GameUiPlugin;
+
+impl Plugin for GameUiPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<MenuState>()
+            .init_resource::<QueueCacheSig>()
+            .add_observer(on_ui_action)
+            .add_systems(Startup, spawn_ui_roots)
+            .add_systems(OnEnter(AppPhase::Menu), enter_menu_ui)
+            .add_systems(OnExit(AppPhase::Menu), cleanup_menu_despawn)
+            .add_systems(OnExit(AppPhase::Match), exit_hud_ui)
+            .add_systems(Update, (menu_lan_pump, menu_text_field_input, menu_rebuild_driver, watch_lan_auto_start).chain().run_if(in_state(AppPhase::Menu)))
+            .add_systems(OnEnter(AppPhase::Match), enter_hud_ui)
+            .add_systems(Update, (update_hud_texts, update_hud_cards, update_queue_chips, update_sel_icon, minimap_click, hud_shortcut_buttons_guard).chain().run_if(in_state(AppPhase::Match)));
+    }
+}
+
+fn spawn_ui_roots(mut commands: Commands) {
+    commands.spawn((
+        MenuRoot,
+        Node { position_type: PositionType::Absolute, left: px(0.0), top: px(0.0), width: percent(100.0), height: percent(100.0), ..default() },
+        GlobalZIndex(10),
+    ));
+    commands.spawn((
+        HudRoot,
+        Node { position_type: PositionType::Absolute, left: px(0.0), top: px(0.0), width: percent(100.0), height: percent(100.0), display: Display::None, ..default() },
+        GlobalZIndex(5),
+    ));
+}
+
+fn enter_menu_ui(mut ms: ResMut<MenuState>) {
+    ms.note.clear();
+    ms.focus = None;
+}
+
+fn exit_hud_ui(
+    mut commands: Commands,
+    hud_roots: Query<Entity, With<HudRoot>>,
+    mut qsig: ResMut<QueueCacheSig>,
+) {
+    qsig.0 = 0;
+    for h in &hud_roots {
+        commands.entity(h).despawn_related::<Children>();
+        commands.entity(h).insert(Node { position_type: PositionType::Absolute, left: px(0.0), top: px(0.0), width: percent(100.0), height: percent(100.0), display: Display::None, ..default() });
+    }
+}
+
+fn cleanup_menu_despawn(mut commands: Commands, roots: Query<Entity, With<MenuRoot>>) {
+    for r in &roots {
+        commands.entity(r).despawn_related::<Children>();
+    }
+}
+
+fn menu_lan_pump(mut lan: Option<ResMut<LanSessionResource>>) {
+    if let Some(ref mut l) = lan { l.0.pump(); }
+}
+
+fn key_to_char(k: KeyCode) -> Option<char> {
+    Some(match k {
+        KeyCode::Digit0 | KeyCode::Numpad0 => '0',
+        KeyCode::Digit1 | KeyCode::Numpad1 => '1',
+        KeyCode::Digit2 | KeyCode::Numpad2 => '2',
+        KeyCode::Digit3 | KeyCode::Numpad3 => '3',
+        KeyCode::Digit4 | KeyCode::Numpad4 => '4',
+        KeyCode::Digit5 | KeyCode::Numpad5 => '5',
+        KeyCode::Digit6 | KeyCode::Numpad6 => '6',
+        KeyCode::Digit7 | KeyCode::Numpad7 => '7',
+        KeyCode::Digit8 | KeyCode::Numpad8 => '8',
+        KeyCode::Digit9 | KeyCode::Numpad9 => '9',
+        KeyCode::Period | KeyCode::NumpadDecimal => '.',
+        KeyCode::Minus | KeyCode::NumpadSubtract => '-',
+        KeyCode::KeyA => 'a', KeyCode::KeyB => 'b', KeyCode::KeyC => 'c', KeyCode::KeyD => 'd',
+        KeyCode::KeyE => 'e', KeyCode::KeyF => 'f', KeyCode::KeyG => 'g', KeyCode::KeyH => 'h',
+        KeyCode::KeyI => 'i', KeyCode::KeyJ => 'j', KeyCode::KeyK => 'k', KeyCode::KeyL => 'l',
+        KeyCode::KeyM => 'm', KeyCode::KeyN => 'n', KeyCode::KeyO => 'o', KeyCode::KeyP => 'p',
+        KeyCode::KeyQ => 'q', KeyCode::KeyR => 'r', KeyCode::KeyS => 's', KeyCode::KeyT => 't',
+        KeyCode::KeyU => 'u', KeyCode::KeyV => 'v', KeyCode::KeyW => 'w', KeyCode::KeyX => 'x',
+        KeyCode::KeyY => 'y', KeyCode::KeyZ => 'z',
+        _ => return None,
+    })
+}
+
+fn menu_text_field_input(keys: Res<ButtonInput<KeyCode>>, mut ms: ResMut<MenuState>) {
+    if ms.focus.is_none() { return; }
+    for k in keys.get_just_pressed() {
+        if *k == KeyCode::Enter || *k == KeyCode::Escape { ms.focus = None; break; }
+        let target = match ms.focus {
+            Some(1) => &mut ms.ip_str,
+            Some(2) => &mut ms.port_str,
+            Some(3) => &mut ms.name_str,
+            _ => break,
+        };
+        if *k == KeyCode::Backspace { target.pop(); }
+        else if let Some(c) = key_to_char(*k) {
+            if target.chars().count() < 28 { target.push(c); }
+        }
+    }
+}
+
+fn menu_signature(ms: &MenuState, lan: Option<&LanSessionResource>) -> String {
+    let mut s = format!("{:?}|{:?}|{}|{}|{}|{}|{}|{:?}|{}|", ms.page, ms.faction, ms.map_id, ms.difficulty, ms.port_str, ms.ip_str, ms.name_str, ms.focus, ms.note);
+    if let Some(l) = lan {
+        let m = &l.0;
+        s.push_str(&format!("{:?}|{}|{}|{}|{}|{}|", m.phase, m.status, m.peer_name, m.rooms.len(), m.client_ready, m.my_faction as u8));
+        for r in &m.rooms { s.push_str(&format!("{};", r.addr)); }
+    }
+    s
+}
+
+fn menu_rebuild_driver(
+    mut commands: Commands,
+    ms: Res<MenuState>,
+    lan: Option<Res<LanSessionResource>>,
+    icons: Option<Res<IconBank>>,
+    roots: Query<Entity, With<MenuRoot>>,
+    mut last_sig: Local<String>,
+) {
+    let sig = menu_signature(&ms, lan.as_deref());
+    if sig == *last_sig { return; }
+    *last_sig = sig;
+    let Ok(root) = roots.single() else { return };
+    commands.entity(root).despawn_related::<Children>();
+    let empty_icons = IconBank { map: std::collections::HashMap::new() };
+    let ib = icons.as_deref().unwrap_or(&empty_icons);
+    commands.entity(root).with_children(|p| build_menu_ui(p, &ms, lan.as_deref(), ib));
+}
+
+fn build_menu_ui(p: &mut ChildSpawnerCommands, ms: &MenuState, lan: Option<&LanSessionResource>, icons: &IconBank) {
+    // Right side dim vignette so the 3D battlefield diorama remains visible on the right.
+    p.spawn((
+        Node { position_type: PositionType::Absolute, left: px(0.0), top: px(0.0), width: percent(100.0), height: percent(100.0), ..default() },
+        BackgroundColor(Color::srgba(0.02, 0.04, 0.07, 0.35)),
+        Pickable::IGNORE,
+    ));
+    // Top brand header
+    p.spawn((
+        Node { position_type: PositionType::Absolute, left: px(36.0), top: px(26.0), flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(16.0), ..default() },
+    )).with_children(|top| {
+        top.spawn((ImageNode::new(icons.get("logo")), Node { width: px(72.0), height: px(72.0), ..default() }));
+        top.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(2.0), ..default() }).with_children(|c| {
+            c.spawn(bold_text("铁原前线：钢铁与算法", 34.0, TEXT_MAIN));
+            c.spawn(text("IRON FRONTIER: STEEL & ALGORITHM  |  原创近未来 3D 战术战略对抗", 13.0, CYAN));
+        });
+    });
+
+    // Left main panel card
+    p.spawn((
+        Node {
+            position_type: PositionType::Absolute, left: px(36.0), top: px(120.0),
+            width: px(560.0), height: px(730.0), flex_direction: FlexDirection::Column,
+            padding: UiRect::all(px(22.0)), border: UiRect::all(px(1.0)), row_gap: px(12.0), ..default()
+        },
+        BackgroundColor(BG_PANEL),
+        BorderColor::all(BORDER),
+    )).with_children(|panel| {
+        // Page tabs
+        panel.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8.0), margin: UiRect::bottom(px(6.0)), ..default() }).with_children(|tabs| {
+            for (label, page) in [("作战主页", MenuPage::Home), ("单人遭遇战", MenuPage::Single), ("局域网对战", MenuPage::Lan), ("战术手册", MenuPage::Help)] {
+                tabs.spawn(btn_base(UiAction::GoPage(page), 122.0, 38.0, ms.page == page)).with_child(text(label, 15.0, TEXT_MAIN));
+            }
+        });
+
+        match ms.page {
+            MenuPage::Home => page_home(panel, icons),
+            MenuPage::Single => page_single(panel, ms, icons),
+            MenuPage::Lan => page_lan(panel, ms, lan, icons),
+            MenuPage::Help => page_help(panel),
+        }
+    });
+
+    // Bottom-right live diorama caption card
+    p.spawn((
+        Node {
+            position_type: PositionType::Absolute, right: px(32.0), bottom: px(28.0),
+            width: px(460.0), flex_direction: FlexDirection::Column, padding: UiRect::all(px(14.0)),
+            border: UiRect::all(px(1.0)), row_gap: px(4.0), ..default()
+        },
+        BackgroundColor(Color::srgba(0.04, 0.07, 0.12, 0.82)),
+        BorderColor::all(BORDER),
+    )).with_children(|b| {
+        b.spawn(bold_text("实时 3D 战场实景 · 全程序化低多边形装备模型", 15.0, CYAN));
+        b.spawn(text("几何体拼装 MBT / 自行榴弹炮 / 激光防空 / 巡飞弹发射车 / 四旋翼集群 / 近防炮阵地，无任何原版红警素材。", 12.0, TEXT_DIM));
+    });
+}
+
+fn page_home(p: &mut ChildSpawnerCommands, icons: &IconBank) {
+    p.spawn(bold_text("五大核心现代战争机制", 19.0, CYAN));
+    let feats = [
+        "1. 低空侦察与巡飞弹蜂群：侦察机照亮战区，巡飞弹巡航待机后锁定目标饱和俯冲。",
+        "2. 激光 / 近防炮 / 坦克主动防御分层反导：激光必中但受电力超载限制，近防炮不依赖电网。",
+        "3. 电子战致盲干扰：电子战车与干扰机切断敌方数据链并致盲巡飞弹巡航索敌，EMP 瘫痪电路。",
+        "4. 超视距火力引导：自行榴弹炮与火箭炮超出自身视野时，依靠侦察机或雷达站提供精确坐标引导。",
+        "5. 能源 + 算力双资源：能源驱动重甲火炮与激光防御，算力驱动无人机集群与电子战，电力不足触发拉闸限电。",
+    ];
+    for f in feats {
+        p.spawn(text(f, 14.0, TEXT_MAIN)).insert(Node { max_width: px(512.0), ..default() });
+    }
+    p.spawn(Node { height: px(6.0), ..default() });
+    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(12.0), ..default() }).with_children(|row| {
+        for f in [Faction::HeavyBrigade, Faction::Swarm] {
+            let badge = if f == Faction::HeavyBrigade { "f_0" } else { "f_1" };
+            let accent = if f == Faction::HeavyBrigade { Color::srgb(0.36, 0.66, 0.95) } else { AMBER };
+            row.spawn(Node {
+                width: px(248.0), flex_direction: FlexDirection::Column, padding: UiRect::all(px(12.0)),
+                border: UiRect::all(px(1.0)), row_gap: px(6.0), ..default()
+            }).insert(BackgroundColor(BG_CARD)).insert(BorderColor::all(accent)).with_children(|card| {
+                card.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8.0), ..default() }).with_children(|r| {
+                    r.spawn((ImageNode::new(icons.get(badge)), Node { width: px(40.0), height: px(40.0), ..default() }));
+                    r.spawn(bold_text(f.name_zh(), 15.0, accent));
+                });
+                card.spawn(text(f.doctrine_zh(), 12.0, TEXT_DIM));
+            });
+        }
+    });
+    p.spawn(Node { height: px(4.0), ..default() });
+    p.spawn(btn_base(UiAction::GoPage(MenuPage::Single), 240.0, 44.0, true)).with_child(bold_text("立即进入单人遭遇战", 17.0, TEXT_MAIN));
+    p.spawn(btn_base(UiAction::GoPage(MenuPage::Lan), 240.0, 40.0, false)).with_child(text("局域网联机对战 (UDP)", 15.0, CYAN));
+}
+
+fn page_single(p: &mut ChildSpawnerCommands, ms: &MenuState, icons: &IconBank) {
+    p.spawn(bold_text("选择作战阵营（原创架空设定）", 17.0, CYAN));
+    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(10.0), ..default() }).with_children(|row| {
+        for f in [Faction::HeavyBrigade, Faction::Swarm] {
+            let active = ms.faction == f;
+            let badge = if f == Faction::HeavyBrigade { "f_0" } else { "f_1" };
+            row.spawn(btn_base(UiAction::PickFaction(f), 248.0, 108.0, active)).with_children(|c| {
+                c.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8.0), ..default() }).with_children(|r| {
+                    r.spawn((ImageNode::new(icons.get(badge)), Node { width: px(44.0), height: px(44.0), ..default() }));
+                    r.spawn(bold_text(f.name_zh(), 15.0, TEXT_MAIN));
+                });
+                c.spawn(text(f.doctrine_zh(), 11.5, TEXT_DIM)).insert(Node { max_width: px(220.0), ..default() });
+            });
+        }
+    });
+    p.spawn(bold_text("作战地图（72×72 网格 · 双层占用 · 三桥跨河）", 17.0, CYAN));
+    let maps = [
+        (0usize, "北岭走廊", "河道居中三座桥，侧翼高地迂回"),
+        (1usize, "高地隘口", "山脊错落封锁中路，桥头争夺激烈"),
+        (2usize, "中央枢纽", "高地逼近河道，巷战废墟环绕"),
+    ];
+    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8.0), ..default() }).with_children(|row| {
+        for (id, name, desc) in maps {
+            row.spawn(btn_base(UiAction::PickMap(id), 164.0, 62.0, ms.map_id == id)).with_children(|c| {
+                c.spawn(bold_text(name, 15.0, TEXT_MAIN));
+                c.spawn(text(desc, 11.0, TEXT_DIM)).insert(Node { max_width: px(148.0), ..default() });
+            });
+        }
+    });
+    p.spawn(bold_text("AI 对手强度", 17.0, CYAN));
+    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8.0), ..default() }).with_children(|row| {
+        for (d, label) in [(0u8, "简单 · 后勤演练"), (1u8, "标准 · 实战对抗"), (2u8, "困难 · 钢铁洪流")] {
+            row.spawn(btn_base(UiAction::PickDiff(d), 164.0, 40.0, ms.difficulty == d)).with_child(text(label, 13.0, TEXT_MAIN));
+        }
+    });
+    p.spawn(bold_text("单位与建筑阵容预览（点击图标可直接查看造价）", 16.0, TEXT_DIM));
+    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(6.0), flex_wrap: FlexWrap::Wrap, row_gap: px(6.0), ..default() }).with_children(|grid| {
+        for &uk in UnitKind::for_faction(ms.faction) {
+            let ud = uk.def();
+            grid.spawn(Node {
+                width: px(92.0), height: px(78.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center, border: UiRect::all(px(1.0)), ..default()
+            }).insert(BackgroundColor(BG_CARD)).insert(BorderColor::all(BORDER)).with_children(|card| {
+                card.spawn((ImageNode::new(icons.unit(uk)), Node { width: px(40.0), height: px(40.0), ..default() }));
+                card.spawn(text(format!("{} E{} C{}", ud.short_zh, ud.cost_e, ud.cost_c), 10.5, TEXT_MAIN));
+            });
+        }
+    });
+    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(10.0), margin: UiRect::top(px(4.0)), ..default() }).with_children(|row| {
+        row.spawn(btn_base(UiAction::StartSingle, 250.0, 46.0, true)).with_child(bold_text("开始遭遇战部署", 18.0, TEXT_MAIN));
+        row.spawn(text("单局目标：摧毁敌方总部主基地。AI 会在模拟内自主运营与发展。", 12.0, TEXT_DIM)).insert(Node { width: px(236.0), ..default() });
+    });
+}
+
+fn text_input_box(p: &mut ChildSpawnerCommands, field_id: u8, label: &str, val: &str, focused: bool, w: f32) {
+    p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(3.0), width: px(w), ..default() }).with_children(|col| {
+        col.spawn(text(label, 12.0, TEXT_DIM));
+        col.spawn(btn_base(UiAction::FocusField(field_id), w, 34.0, focused)).insert(Node { justify_content: JustifyContent::FlexStart, padding: UiRect::axes(px(10.0), px(0.0)), ..default() }).with_child(
+            text(if focused { format!("{val}|") } else { val.to_string() }, 14.0, if focused { CYAN } else { TEXT_MAIN })
+        );
+    });
+}
+
+fn page_lan(p: &mut ChildSpawnerCommands, ms: &MenuState, lan: Option<&LanSessionResource>, icons: &IconBank) {
+    p.spawn(bold_text("局域网 UDP 帧同步联机（固定输入延迟窗口 + 冗余重传 + 哈希校验）", 15.0, CYAN));
+    if let Some(l) = lan {
+        let m = &l.0;
+        let in_room = matches!(m.phase, LanPhase::HostingLobby | LanPhase::ClientLobby | LanPhase::Joining);
+        if in_room || m.phase == LanPhase::Discovering {
+            p.spawn(text(format!("当前状态：{:?} · {}", m.phase, m.status), 13.0, TEXT_MAIN)).insert(Node { max_width: px(510.0), ..default() });
+            p.spawn(text(format!("我方阵营：{}  本地地址：{}  对方玩家：{}", m.my_faction.name_zh(), m.local_addr, if m.peer_name.is_empty() { "尚未加入".into() } else { m.peer_name.clone() }), 13.0, CYAN));
+            if m.phase == LanPhase::HostingLobby {
+                if m.peer_addr.is_some() {
+                    p.spawn(btn_base(UiAction::LanStartMatch, 240.0, 44.0, true)).with_child(bold_text("对手已就绪 · 开始对局", 16.0, TEXT_MAIN));
+                } else {
+                    p.spawn(text("请通知局域网内好友点击「搜索并加入」，或在下方搜索房间列表点选加入。", 12.0, TEXT_DIM));
+                }
+            }
+            if m.phase == LanPhase::ClientLobby {
+                p.spawn(text(if m.client_ready { "已成功接入房主房间，等待房主点击开始对局…" } else { "正在握手同步…" }, 14.0, GREEN_OK));
+            }
+            if m.phase == LanPhase::Discovering && !m.rooms.is_empty() {
+                p.spawn(bold_text("搜索到的局域网房间（点击直接加入）：", 13.0, AMBER));
+                for (idx, r) in m.rooms.iter().take(4).enumerate() {
+                    p.spawn(btn_base(UiAction::LanJoinRoom(idx), 500.0, 38.0, false)).with_child(
+                        text(format!("房间：{}  |  地址 {}  |  地图 {}  （点击加入）", r.name, r.addr, r.map_id), 13.0, TEXT_MAIN)
+                    );
+                }
+            }
+            p.spawn(btn_base(UiAction::LanDisconnect, 200.0, 36.0, false)).with_child(text("断开并返回联机配置", 13.0, TEXT_MAIN));
+            return;
+        }
+    }
+    let _ = icons;
+    p.spawn(text("提示：两台设备接入同一局域网，一台点「创建主机」，另一台点「搜索并加入」或输入主机 IP 加入。同一台电脑也可开两个窗口测试。", 12.0, TEXT_DIM)).insert(Node { max_width: px(510.0), ..default() });
+    p.spawn(bold_text("我方联机阵营", 14.0, TEXT_MAIN));
+    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8.0), ..default() }).with_children(|row| {
+        for f in [Faction::HeavyBrigade, Faction::Swarm] {
+            row.spawn(btn_base(UiAction::PickFaction(f), 246.0, 38.0, ms.faction == f)).with_child(text(f.name_zh(), 13.0, TEXT_MAIN));
+        }
+    });
+    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(12.0), ..default() }).with_children(|row| {
+        text_input_box(row, 2, "UDP 端口号", &ms.port_str, ms.focus == Some(2), 140.0);
+        text_input_box(row, 3, "玩家昵称（字母数字）", &ms.name_str, ms.focus == Some(3), 170.0);
+    });
+    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(12.0), align_items: AlignItems::FlexEnd, ..default() }).with_children(|row| {
+        text_input_box(row, 1, "目标主机 IP 地址", &ms.ip_str, ms.focus == Some(1), 240.0);
+        row.spawn(btn_base(UiAction::LanHost, 128.0, 34.0, true)).with_child(text("创建主机", 14.0, TEXT_MAIN));
+        row.spawn(btn_base(UiAction::LanDiscover, 128.0, 34.0, false)).with_child(text("搜索并加入", 14.0, CYAN));
+    });
+    p.spawn(btn_base(UiAction::LanJoin, 240.0, 40.0, false)).with_child(text("使用上方 IP 直接加入主机", 14.0, AMBER));
+}
+
+fn page_help(p: &mut ChildSpawnerCommands) {
+    p.spawn(bold_text("操作指南与战术要点（键鼠 + 触控双适配）", 17.0, CYAN));
+    let lines = [
+        "【视角】WASD / 方向键平移，Q / E 旋转，滚轮缩放，鼠标中键拖拽平移。",
+        "【选择与编队】左键点选或按住拖框多选，Shift 加选；Ctrl + 数字键 1-9 编组，数字键召回编队。",
+        "【命令】右键地面移动（自动阵型展开），右键敌方单位或建筑攻击；选中部队按 A 进入攻击移动模式，左键点目标地执行。",
+        "【常用热键】S 停止，H 驻守，D 或「展开基地车」按钮展开机动基地车（MCV）为总部，Esc 取消放置/瞄准或返回主菜单。",
+        "【建造与生产】左侧选择建筑卡后左键在基地范围内放置；右侧点击单位图标卡安排生产（自动分配到对应厂房）。",
+        "【战略支援】左侧下方「电磁脉冲」「侦察脉冲」卡：点击后瞄准目标区域释放。EMP 使敌方单位与防御塔瘫痪，侦察脉冲临时点亮战争迷雾。",
+        "【触屏手势】单指轻点选择/确认放置/释放支援；单指滑动平移视角；双指捏合缩放并双指拖动平移；底部按钮下达攻击移动、停止、驻守与展开指令。",
+        "【战术链】超视距火炮需要侦察机（侦察无人机）前出照亮目标才能精确齐射；激光阵地在电力拉闸或 EMP 时停火，近防炮始终可用。",
+    ];
+    for l in lines {
+        p.spawn(text(l, 13.5, TEXT_MAIN)).insert(Node { max_width: px(508.0), margin: UiRect::bottom(px(3.0)), ..default() });
+    }
+}
+
+// ---------------- HUD ----------------
+
+fn enter_hud_ui(
+    mut commands: Commands,
+    icons: Option<Res<IconBank>>,
+    menu_roots: Query<Entity, With<MenuRoot>>,
+    hud_roots: Query<Entity, With<HudRoot>>,
+    sim: Option<Res<GameSim>>,
+    mini: Res<crate::view::MinimapTexture>,
+) {
+    for r in &menu_roots { commands.entity(r).despawn_related::<Children>(); }
+    let Ok(hud) = hud_roots.single() else { return };
+    commands.entity(hud).despawn_related::<Children>();
+    commands.entity(hud).insert(Node {
+        position_type: PositionType::Absolute, left: px(0.0), top: px(0.0), width: percent(100.0), height: percent(100.0),
+        display: Display::Flex, flex_direction: FlexDirection::Row, ..default()
+    });
+    let Some(sim) = sim else { return };
+    let faction = sim.world.players[sim.local_team as usize].faction;
+    let fallback = std::collections::HashMap::new();
+    let owned_empty = IconBank { map: fallback };
+    let ib = icons.as_deref().unwrap_or(&owned_empty);
+
+    commands.entity(hud).with_children(|root| {
+        // Top resource & status bar
+        root.spawn(Node {
+            position_type: PositionType::Absolute, left: px(0.0), top: px(0.0), width: percent(100.0), height: px(layout::TOP_H),
+            flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::axes(px(16.0), px(0.0)),
+            column_gap: px(20.0), border: UiRect::bottom(px(1.0)), ..default()
+        }).insert(BackgroundColor(BG_PANEL)).insert(BorderColor::all(BORDER)).with_children(|bar| {
+            bar.spawn(bold_text(format!("{} 指挥部", faction.name_zh()), 14.0, if faction == Faction::HeavyBrigade { Color::srgb(0.45, 0.75, 1.0) } else { AMBER }));
+            bar.spawn(text("能源 0 (+0/秒)", 15.0, TEXT_MAIN)).insert((HudSlot::Energy, BoldText));
+            bar.spawn(text("算力 0 (+0/秒)", 15.0, TEXT_MAIN)).insert((HudSlot::Compute, BoldText));
+            bar.spawn(text("电力 0 / 0", 14.0, GREEN_OK)).insert(HudSlot::Power);
+            bar.spawn(text("00:00", 13.0, TEXT_DIM)).insert(HudSlot::Clock);
+            bar.spawn(text("", 13.0, AMBER)).insert(HudSlot::Net);
+            bar.spawn(Node { flex_grow: 1.0, ..default() });
+            bar.spawn(btn_base(UiAction::BackToMenu, 108.0, 32.0, false)).with_child(text("退出战场", 13.0, TEXT_MAIN));
+        });
+
+        // Left build & support panel
+        root.spawn(Node {
+            position_type: PositionType::Absolute, left: px(10.0), top: px(layout::TOP_H + 8.0),
+            width: px(layout::LEFT_W - 20.0),
+            flex_direction: FlexDirection::Column, padding: UiRect::all(px(8.0)), border: UiRect::all(px(1.0)), row_gap: px(6.0), ..default()
+        }).insert(BackgroundColor(BG_PANEL)).insert(BorderColor::all(BORDER)).with_children(|left| {
+            left.spawn(bold_text("基地建造（左键放置）", 13.5, CYAN));
+            left.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: px(4.0), row_gap: px(4.0), ..default() }).with_children(|g| {
+                for &bk in &BuildingKind::for_faction(faction)[1..] {
+                    let bd = bk.def();
+                    g.spawn(btn_base(UiAction::SelectBuild(bk), 92.0, 74.0, false)).insert(CardKey::Build(bk)).with_children(|card| {
+                        card.spawn((ImageNode::new(ib.building(bk)), Node { width: px(38.0), height: px(38.0), ..default() }));
+                        card.spawn(text(format!("{} E{}", bd.short_zh, bd.cost_e), 10.5, TEXT_MAIN));
+                        if bd.cost_c > 0 {
+                            card.spawn(text(format!("需算力 {}", bd.cost_c), 9.0, TEXT_DIM));
+                        }
+                    });
+                }
+            });
+            left.spawn(text("战略支援（点击后瞄准目标区）", 12.5, AMBER)).insert(Node { margin: UiRect::top(px(6.0)), ..default() });
+            for (p_id, key, name) in [(0u8, "p_emp", "电磁脉冲 EMP"), (1u8, "p_recon", "侦察脉冲")] {
+                left.spawn(btn_base(UiAction::SelectSkill(p_id), 194.0, 48.0, false)).insert(CardKey::Skill(p_id)).with_children(|row| {
+                    row.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8.0), ..default() }).with_children(|r| {
+                        r.spawn((ImageNode::new(ib.get(key)), Node { width: px(38.0), height: px(38.0), ..default() }));
+                        r.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, ..default() }).with_children(|c| {
+                            c.spawn(bold_text(name, 12.0, TEXT_MAIN));
+                            c.spawn(text("就绪", 10.5, GREEN_OK)).insert(if p_id == 0 { HudSlot::SkillEmp } else { HudSlot::SkillRecon });
+                        });
+                    });
+                });
+            }
+        });
+
+        // Right production panel
+        root.spawn(Node {
+            position_type: PositionType::Absolute, right: px(10.0), top: px(layout::TOP_H + 8.0),
+            width: px(layout::RIGHT_W - 20.0), flex_direction: FlexDirection::Column, padding: UiRect::all(px(8.0)),
+            border: UiRect::all(px(1.0)), row_gap: px(4.0), max_height: px(800.0), ..default()
+        }).insert(BackgroundColor(BG_PANEL)).insert(BorderColor::all(BORDER)).with_children(|right| {
+            right.spawn(bold_text("军工生产（点击下单）", 13.5, CYAN));
+            right.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: px(4.0), row_gap: px(4.0), ..default() }).with_children(|g| {
+                for &uk in UnitKind::for_faction(faction) {
+                    let ud = uk.def();
+                    g.spawn(btn_base(UiAction::QueueUnit(uk), 114.0, 68.0, false)).insert(CardKey::Unit(uk)).with_children(|card| {
+                        card.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6.0), ..default() }).with_children(|r| {
+                            r.spawn((ImageNode::new(ib.unit(uk)), Node { width: px(34.0), height: px(34.0), ..default() }));
+                            r.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, ..default() }).with_children(|c| {
+                                c.spawn(bold_text(ud.short_zh, 11.0, TEXT_MAIN));
+                                c.spawn(text(format!("E{} C{}", ud.cost_e, ud.cost_c), 9.5, TEXT_DIM));
+                            });
+                        });
+                        card.spawn(text(unit_role_short(uk), 9.5, TEXT_DIM));
+                    });
+                }
+            });
+            right.spawn(text("各厂房生产队列（点击条目取消）", 11.5, TEXT_DIM)).insert(Node { margin: UiRect::top(px(4.0)), ..default() });
+            right.spawn((QueueContainer, Node { flex_direction: FlexDirection::Column, row_gap: px(4.0), max_height: px(210.0), overflow: Overflow::clip(), ..default() }));
+        });
+
+        // Bottom selection & command bar
+        root.spawn(Node {
+            position_type: PositionType::Absolute, left: px(layout::LEFT_W), bottom: px(8.0),
+            width: px(620.0), height: px(layout::BOTTOM_H - 16.0), flex_direction: FlexDirection::Row,
+            padding: UiRect::all(px(10.0)), border: UiRect::all(px(1.0)), column_gap: px(12.0), align_items: AlignItems::Center, ..default()
+        }).insert(BackgroundColor(BG_PANEL)).insert(BorderColor::all(BORDER)).with_children(|bottom| {
+            bottom.spawn(Node {
+                width: px(96.0), height: px(88.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center,
+                border: UiRect::all(px(1.0)), ..default()
+            }).insert(BackgroundColor(BG_CARD)).insert(BorderColor::all(BORDER)).with_children(|box_i| {
+                box_i.spawn((SelIconImg, ImageNode::new(ib.get("logo")), Node { width: px(72.0), height: px(72.0), ..default() }));
+            });
+            bottom.spawn(Node { width: px(250.0), flex_direction: FlexDirection::Column, row_gap: px(3.0), ..default() }).with_children(|info| {
+                info.spawn(bold_text("未选中单位", 14.5, TEXT_MAIN)).insert(HudSlot::SelTitle);
+                info.spawn(text("", 12.0, TEXT_DIM)).insert(HudSlot::SelStats);
+                info.spawn(text("", 11.5, AMBER)).insert(HudSlot::SelState);
+            });
+            bottom.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: px(6.0), row_gap: px(6.0), width: px(232.0), ..default() }).with_children(|cmds| {
+                cmds.spawn(btn_base(UiAction::OrderAttackMove, 112.0, 32.0, false)).with_child(text("攻击移动(A)", 12.0, TEXT_MAIN));
+                cmds.spawn(btn_base(UiAction::OrderStop, 112.0, 32.0, false)).with_child(text("停止(S)", 12.0, TEXT_MAIN));
+                cmds.spawn(btn_base(UiAction::OrderHold, 112.0, 32.0, false)).with_child(text("驻守(H)", 12.0, TEXT_MAIN));
+                cmds.spawn(btn_base(UiAction::OrderDeploy, 112.0, 32.0, false)).with_child(text("展开基地车(D)", 11.5, AMBER));
+                cmds.spawn(btn_base(UiAction::OrderRepair, 72.0, 28.0, false)).with_child(text("维修", 11.5, TEXT_MAIN));
+                cmds.spawn(btn_base(UiAction::OrderSell, 72.0, 28.0, false)).with_child(text("出售", 11.5, RED_WARN));
+                cmds.spawn(btn_base(UiAction::SelectAllArmy, 72.0, 28.0, false)).with_child(text("全选兵", 11.5, CYAN));
+            });
+        });
+
+        // Minimap panel bottom-left
+        root.spawn(Node {
+            position_type: PositionType::Absolute, left: px(10.0), bottom: px(8.0),
+            width: px(196.0), height: px(174.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center,
+            padding: UiRect::all(px(5.0)), border: UiRect::all(px(1.0)), row_gap: px(2.0), ..default()
+        }).insert(BackgroundColor(BG_PANEL)).insert(BorderColor::all(BORDER)).with_children(|m| {
+            m.spawn((ImageNode::new(mini.handle.clone()), Node { width: px(148.0), height: px(148.0), flex_shrink: 0.0, margin: UiRect::left(px(18.0)), ..default() }));
+            m.spawn(text("左键跳视角 · 右键调兵", 10.0, TEXT_DIM)).insert(Node { flex_shrink: 0.0, ..default() });
+        });
+
+        // Tips line above bottom bar
+        root.spawn(text("", 13.0, CYAN)).insert((
+            HudSlot::Tip,
+            Node { position_type: PositionType::Absolute, left: px(layout::LEFT_W + 14.0), bottom: px(layout::BOTTOM_H + 6.0), ..default() },
+            BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.72)),
+        ));
+
+        // Game over overlay
+        root.spawn((
+            GameOverPanel,
+            Node {
+                position_type: PositionType::Absolute, left: px(0.0), top: px(0.0), width: percent(100.0), height: percent(100.0),
+                align_items: AlignItems::Center, justify_content: JustifyContent::Center, display: Display::None, ..default()
+            },
+            BackgroundColor(Color::srgba(0.01, 0.02, 0.04, 0.78)),
+            GlobalZIndex(40),
+        )).with_children(|ov| {
+            ov.spawn(Node {
+                width: px(460.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center,
+                padding: UiRect::all(px(28.0)), border: UiRect::all(px(2.0)), row_gap: px(14.0), ..default()
+            }).insert(BackgroundColor(BG_PANEL)).insert(BorderColor::all(CYAN)).with_children(|card| {
+                card.spawn(bold_text("", 34.0, CYAN)).insert(HudSlot::GameOverTitle);
+                card.spawn(text("", 15.0, TEXT_DIM)).insert(HudSlot::GameOverSub);
+                card.spawn(btn_base(UiAction::BackToMenu, 220.0, 44.0, true)).with_child(bold_text("返回主菜单", 16.0, TEXT_MAIN));
+            });
+        });
+    });
+}
+
+fn update_hud_texts(
+    sim: Res<GameSim>,
+    build: Res<BuildPlacement>,
+    aim: Res<SupportAim>,
+    mode: Res<OrderMode>,
+    local_sel: Res<LocalSelection>,
+    lan: Option<Res<LanSessionResource>>,
+    mut q: Query<(&HudSlot, &mut Text, &mut TextColor)>,
+    mut panels: Query<&mut Node, With<GameOverPanel>>,
+) {
+    let p = &sim.world.players[sim.local_team as usize];
+    let mut texts: Vec<(HudSlot, String, Color)> = Vec::new();
+    texts.push((HudSlot::Energy, format!("能源 {} (+{:.1}/秒)", p.energy, p.income_e_milli as f32 / 1000.0), TEXT_MAIN));
+    texts.push((HudSlot::Compute, format!("算力 {} (+{:.1}/秒)", p.compute, p.income_c_milli as f32 / 1000.0), TEXT_MAIN));
+    texts.push((HudSlot::Power, if p.brownout {
+        format!("电力超载 {} / {} 拉闸限电中", p.power_load, p.power_gen)
+    } else {
+        format!("电力负载 {}/{}  电网正常", p.power_load, p.power_gen)
+    }, if p.brownout { RED_WARN } else { GREEN_OK }));
+    let secs = sim.world.tick / 20;
+    texts.push((HudSlot::Clock, format!("{:02}:{:02}  第 {} 帧", secs / 60, secs % 60, sim.world.tick), TEXT_DIM));
+    let net_str = if let Some(l) = &lan {
+        if l.0.has_desync() { ("UDP 校验不同步！".into(), RED_WARN) }
+        else if l.0.peer_offline() { ("对手离线".into(), RED_WARN) }
+        else if l.0.is_lagging() { ("等待对手帧同步…".into(), AMBER) }
+        else { (format!("UDP 帧同步正常 · 阵营槽 {}", l.0.local_slot()), GREEN_OK) }
+    } else { ("单人离线模拟 · 20 帧/秒确定性锁步".into(), TEXT_DIM) };
+    texts.push((HudSlot::Net, net_str.0, net_str.1));
+
+    // Skill cooldown labels are folded into tip area to keep slot enum simple.
+    let tip = if let Some(bk) = build.0 {
+        format!("放置模式：{} — 在己方建筑半径内点击地面放置（绿色可建，红色受阻），右键取消", bk.def().name_zh)
+    } else if let Some(s) = aim.0 {
+        format!("瞄准模式：{} — 点击地图任意位置释放，右键取消", if s == 0 { "电磁脉冲 EMP" } else { "侦察脉冲" })
+    } else if mode.0 == SelectionMode::AttackMove {
+        "攻击移动模式：左键点击目标位置，部队沿途迎击敌军（Esc 取消）".into()
+    } else {
+        let emp_s = p.emp_cd / 20;
+        let rec_s = p.recon_cd / 20;
+        format!("EMP 冷却 {} 秒 · 侦察冷却 {} 秒  |  左键框选/右键指令/A 攻击移动/Ctrl+数字编队/WASD 移图", emp_s, rec_s)
+    };
+    texts.push((HudSlot::SkillEmp, if p.emp_cd == 0 { "就绪 · 点击释放".into() } else { format!("冷却中 {} 秒", p.emp_cd / 20) }, if p.emp_cd == 0 { GREEN_OK } else { TEXT_DIM }));
+    texts.push((HudSlot::SkillRecon, if p.recon_cd == 0 { "就绪 · 点击释放".into() } else { format!("冷却中 {} 秒", p.recon_cd / 20) }, if p.recon_cd == 0 { GREEN_OK } else { TEXT_DIM }));
+    texts.push((HudSlot::Tip, tip, if build.0.is_some() || aim.0.is_some() || mode.0 != SelectionMode::Normal { AMBER } else { TEXT_DIM }));
+
+    // Selection summary
+    let mut own_units = 0usize;
+    let mut own_blds = 0usize;
+    let mut sum_hp = 0i32;
+    let mut sum_max = 0i32;
+    let mut tags: Vec<&str> = Vec::new();
+    let mut first_title = String::new();
+    let mut single_hp = (0, 0);
+    for &id in &local_sel.0 {
+        if let Some(u) = sim.world.unit(id).filter(|u| u.hp > 0) {
+            own_units += 1; sum_hp += u.hp; sum_max += u.kind.def().max_hp;
+            if own_units == 1 { first_title = u.kind.def().name_zh.to_string(); single_hp = (u.hp, u.kind.def().max_hp); }
+            if u.aps > 0 && !tags.contains(&"主动防御") { tags.push("APS防护"); }
+            if u.jam_ticks > 0 && !tags.contains(&"受干扰") { tags.push("受干扰"); }
+            if u.emp_ticks > 0 && !tags.contains(&"被瘫痪") { tags.push("EMP瘫痪"); }
+        } else if let Some(b) = sim.world.building(id).filter(|b| b.hp > 0) {
+            own_blds += 1; sum_hp += b.hp; sum_max += b.kind.def().max_hp;
+            if own_blds == 1 && own_units == 0 { first_title = b.kind.def().name_zh.to_string(); single_hp = (b.hp, b.kind.def().max_hp); }
+        }
+    }
+    let pct = if sum_max > 0 { (sum_hp as f32 * 100.0 / sum_max as f32) as i32 } else { 0 };
+    if local_sel.0.is_empty() {
+        texts.push((HudSlot::SelTitle, "未选中作战单位或建筑".into(), TEXT_MAIN));
+        texts.push((HudSlot::SelStats, "左键点选或拖框圈选你的部队".into(), TEXT_DIM));
+        texts.push((HudSlot::SelState, "提示：先造机动基地车或直接用基地车展开总部（若有 MCV）".into(), TEXT_DIM));
+    } else if own_units + own_blds == 1 {
+        texts.push((HudSlot::SelTitle, first_title, TEXT_MAIN));
+        texts.push((HudSlot::SelStats, format!("耐久 {}/{} ({}%)", single_hp.0, single_hp.1, pct), TEXT_MAIN));
+        texts.push((HudSlot::SelState, if tags.is_empty() { "状态良好 · 右键下达移动/攻击指令".into() } else { format!("状态：{}", tags.join("、")) }, if tags.is_empty() { GREEN_OK } else { AMBER }));
+    } else {
+        texts.push((HudSlot::SelTitle, format!("已选中 {} 个编队目标（地面 {} / 建筑 {}）", own_units + own_blds, own_units, own_blds), TEXT_MAIN));
+        texts.push((HudSlot::SelStats, format!("编队总耐久 {}% · 右键地面阵型展开移动，右键敌军集火", pct), TEXT_MAIN));
+        texts.push((HudSlot::SelState, if tags.is_empty() { "按 A 后点地进入攻击移动".into() } else { format!("警告：{}", tags.join("、")) }, if tags.is_empty() { CYAN } else { RED_WARN }));
+    }
+
+    // Game over
+    let mut show_go = false;
+    if let Some(w) = sim.world.winner {
+        show_go = true;
+        let win = w == sim.local_team;
+        texts.push((HudSlot::GameOverTitle, if win { "任务达成 · 敌方总部覆灭".into() } else { "阵地失守 · 指挥部被摧毁".into() }, if win { GREEN_OK } else { RED_WARN }));
+        texts.push((HudSlot::GameOverSub, format!("战役结束于 {} 分 {} 秒 · 共推演 {} 逻辑帧", secs / 60, secs % 60, sim.world.tick), TEXT_DIM));
+    } else if sim.world.game_over {
+        show_go = true;
+        texts.push((HudSlot::GameOverTitle, "双方指挥部同归于尽 · 平局".into(), AMBER));
+        texts.push((HudSlot::GameOverSub, "点击返回主菜单重新部署作战方案".into(), TEXT_DIM));
+    }
+    for (slot, mut text, mut col) in &mut q {
+        if let Some((_, new_str, c)) = texts.iter().find(|(s, _, _)| s == slot) {
+            if text.0 != *new_str { text.0 = new_str.clone(); }
+            col.0 = *c;
+        }
+    }
+    for mut node in &mut panels {
+        node.display = if show_go { Display::Flex } else { Display::None };
+    }
+}
+
+fn update_hud_cards(
+    sim: Res<GameSim>,
+    build: Res<BuildPlacement>,
+    aim: Res<SupportAim>,
+    mut q: Query<(&CardKey, &mut BackgroundColor, &mut BorderColor)>,
+) {
+    let p = &sim.world.players[sim.local_team as usize];
+    for (key, mut bg, mut bc) in &mut q {
+        match key {
+            CardKey::Build(bk) => {
+                let bd = bk.def();
+                let affordable = p.energy >= bd.cost_e as i64 && p.compute >= bd.cost_c as i64;
+                let req_ok = bd.requires.map_or(true, |r| sim.world.has_completed_building(sim.local_team, r));
+                let active = build.0 == Some(*bk);
+                bg.0 = if active { BG_ACTIVE } else if affordable && req_ok { BG_CARD } else { Color::srgba(0.05, 0.07, 0.1, 0.9) };
+                *bc = BorderColor::all(if active { CYAN } else if affordable && req_ok { BORDER } else { Color::srgba(0.5, 0.25, 0.25, 0.8) });
+            }
+            CardKey::Unit(uk) => {
+                let ud = uk.def();
+                let has_prod = ud.producers.iter().any(|&pk| sim.world.has_completed_building(sim.local_team, pk));
+                let affordable = p.energy >= ud.cost_e as i64 && p.compute >= ud.cost_c as i64;
+                bg.0 = if has_prod && affordable { BG_CARD } else { Color::srgba(0.05, 0.07, 0.1, 0.9) };
+                *bc = BorderColor::all(if has_prod && affordable { BORDER } else { Color::srgba(0.45, 0.3, 0.25, 0.8) });
+            }
+            CardKey::Skill(s) => {
+                let active = aim.0 == Some(*s);
+                let cd = if *s == 0 { p.emp_cd } else { p.recon_cd };
+                bg.0 = if active { BG_ACTIVE } else { BG_CARD };
+                *bc = BorderColor::all(if active { AMBER } else if cd == 0 { GREEN_OK } else { BORDER });
+            }
+        }
+    }
+}
+
+fn update_queue_chips(
+    sim: Res<GameSim>,
+    icons: Option<Res<IconBank>>,
+    mut sig: ResMut<QueueCacheSig>,
+    containers: Query<Entity, With<QueueContainer>>,
+    mut commands: Commands,
+) {
+    let Ok(c) = containers.single() else { return };
+    let mut hash: u64 = 1469598103934665603;
+    for b in sim.world.buildings.iter().flatten().filter(|b| b.team == sim.local_team && b.hp > 0 && !b.queue.is_empty()) {
+        hash = hash.wrapping_mul(31).wrapping_add(b.id as u64);
+        for it in &b.queue { hash = hash.wrapping_mul(31).wrapping_add(it.unit as u64); }
+        // Bucket remaining into 10 steps so progress bars redraw at 10% intervals, not every tick.
+        for it in &b.queue { hash = hash.wrapping_mul(7).wrapping_add(((it.total - it.remaining) * 10 / it.total.max(1)) as u64); }
+    }
+    if hash == sig.0 { return; }
+    sig.0 = hash;
+    commands.entity(c).despawn_related::<Children>();
+    let Some(icons) = icons else { return };
+    commands.entity(c).with_children(|parent| {
+        let mut shown = 0;
+        for b in sim.world.buildings.iter().flatten().filter(|b| b.team == sim.local_team && b.hp > 0 && !b.queue.is_empty()) {
+            for (slot, it) in b.queue.iter().take(4).enumerate() {
+                if shown >= 6 { break; }
+                let pct = ((it.total - it.remaining) as f32 * 100.0 / it.total.max(1) as f32).clamp(4.0, 100.0);
+                parent.spawn(btn_base(UiAction::CancelSlot { building_id: b.id, slot }, 244.0, 28.0, false)).insert(Node { flex_direction: FlexDirection::Row, justify_content: JustifyContent::FlexStart, padding: UiRect::axes(px(5.0), px(1.0)), ..default() }).with_children(|chip| {
+                    chip.spawn((ImageNode::new(icons.unit(it.unit)), Node { width: px(22.0), height: px(22.0), ..default() }));
+                    chip.spawn(text(format!("{} {:3}%", it.unit.def().short_zh, pct as i32), 11.0, TEXT_MAIN)).insert(Node { margin: UiRect::left(px(4.0)), ..default() });
+                    chip.spawn(Node {
+                        width: px(pct * 0.45), height: px(4.0), position_type: PositionType::Absolute, left: px(30.0), bottom: px(2.0), ..default()
+                    }).insert(BackgroundColor(CYAN));
+                });
+                shown += 1;
+            }
+        }
+    });
+}
+
+fn update_sel_icon(
+    sim: Res<GameSim>,
+    local_sel: Res<LocalSelection>,
+    icons: Option<Res<IconBank>>,
+    mut q: Query<&mut ImageNode, With<SelIconImg>>,
+) {
+    let (Ok(mut img), Some(icons)) = (q.single_mut(), icons) else { return };
+    if !local_sel.is_changed() { return; }
+    let new_handle = if let Some(&first) = local_sel.0.first() {
+        if let Some(u) = sim.world.unit(first) { icons.unit(u.kind) }
+        else if let Some(b) = sim.world.building(first) { icons.building(b.kind) }
+        else { icons.get("logo") }
+    } else { icons.get("logo") };
+    img.image = new_handle;
+}
+
+fn minimap_click(
+    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    sim: Res<GameSim>,
+    mut rig: ResMut<CameraRig>,
+    mut pending: ResMut<crate::session::PendingCmds>,
+) {
+    let Ok(window) = windows.single() else { return };
+    let Some(pos) = window.cursor_position() else { return };
+    let wh = window.height();
+    // Minimap image rect: left 15, top = wh - 178, size 148.
+    let mx = pos.x - (10.0 + 5.0 + 18.0);
+    let my = pos.y - (wh - 8.0 - 174.0 + 5.0);
+    if mx < 0.0 || my < 0.0 || mx > 148.0 || my > 148.0 { return; }
+    if mouse.just_pressed(MouseButton::Left) {
+        let gx = mx / 148.0 * 72.0;
+        let gz = my / 148.0 * 72.0;
+        rig.target = Vec3::new(gx.clamp(2.0, 70.0), 0.0, gz.clamp(2.0, 70.0));
+    } else if mouse.just_pressed(MouseButton::Right) {
+        let own: Vec<u32> = sim.world.units.iter().flatten().filter(|u| u.team == sim.local_team && u.hp > 0).map(|u| u.id).collect();
+        if !own.is_empty() {
+            crate::session::issue_group_move(&mut pending, &own, (mx / 148.0 * 72.0) as i32, (my / 148.0 * 72.0) as i32, false);
+        }
+    }
+}
+
+fn hud_shortcut_buttons_guard(keys: Res<ButtonInput<KeyCode>>, mut mode: ResMut<OrderMode>) {
+    if keys.just_pressed(KeyCode::Escape) { mode.0 = SelectionMode::Normal; }
+}
+
+// ---------------- Button Activation Observer ----------------
+
+#[allow(clippy::too_many_arguments)]
+fn on_ui_action(
+    activate: On<Activate>,
+    actions: Query<&UiAction>,
+    mut commands: Commands,
+    mut ms: ResMut<MenuState>,
+    mut next_phase: ResMut<NextState<AppPhase>>,
+    settings: Res<GameSettings>,
+    mut local_sel: ResMut<LocalSelection>,
+    mut pending: ResMut<crate::session::PendingCmds>,
+    mut build: ResMut<BuildPlacement>,
+    mut aim: ResMut<SupportAim>,
+    mut mode: ResMut<OrderMode>,
+    lan: Option<ResMut<LanSessionResource>>,
+    sim: Option<Res<GameSim>>,
+) {
+    let Ok(action) = actions.get(activate.entity) else { return };
+    match action {
+        UiAction::GoPage(pg) => { ms.page = *pg; ms.focus = None; ms.note.clear(); }
+        UiAction::PickFaction(f) => {
+            ms.faction = *f;
+            if let Some(mut l) = lan { if matches!(l.0.phase, LanPhase::Discovering) { l.0.my_faction = *f; } }
+        }
+        UiAction::PickMap(id) => { ms.map_id = *id; }
+        UiAction::PickDiff(d) => { ms.difficulty = *d; }
+        UiAction::FocusField(id) => { ms.focus = if ms.focus == Some(*id) { None } else { Some(*id) }; }
+        UiAction::StartSingle => {
+            let cfg = crate::sim::MatchConfig {
+                map_id: ms.map_id,
+                factions: [ms.faction, if ms.faction == Faction::HeavyBrigade { Faction::Swarm } else { Faction::HeavyBrigade }],
+                ai_enabled: [false, true],
+                difficulty: ms.difficulty,
+                seed: 0x1F_2026_12_29_u64,
+            };
+            start_single_match(&mut commands, cfg, ms.map_id, 0, 0, &settings, &mut next_phase);
+        }
+        UiAction::LanHost => {
+            let mut l = match LanManager::start_host(ms.port(), ms.name_str.clone(), 0, ms.faction) {
+                Ok(mut l) => { l.my_faction = ms.faction; l.factions = [ms.faction, if ms.faction == Faction::HeavyBrigade { Faction::Swarm } else { Faction::HeavyBrigade }]; l },
+                Err(e) => { ms.note = e; return; }
+            };
+            l.map_id = ms.map_id;
+            commands.insert_resource(LanSessionResource(l));
+            ms.note.clear();
+        }
+        UiAction::LanDiscover => {
+            match LanManager::start_discovery(ms.port(), ms.name_str.clone()) {
+                Ok(mut l) => { l.my_faction = ms.faction; commands.insert_resource(LanSessionResource(l)); }
+                Err(e) => { ms.note = e; }
+            }
+        }
+        UiAction::LanJoin => {
+            match LanManager::start_join(ms.port(), &ms.ip_str, ms.name_str.clone(), ms.faction) {
+                Ok(l) => { commands.insert_resource(LanSessionResource(l)); }
+                Err(e) => { ms.note = e; }
+            }
+        }
+        UiAction::LanJoinRoom(idx) => {
+            if let Some(mut l) = lan {
+                if let Some(room) = l.0.rooms.get(*idx).cloned() {
+                    let ip = room.addr.ip().to_string();
+                    match LanManager::start_join(ms.port(), &ip, ms.name_str.clone(), ms.faction) {
+                        Ok(nl) => { commands.insert_resource(LanSessionResource(nl)); ms.note.clear(); }
+                        Err(e) => { ms.note = e; }
+                    }
+                }
+            }
+        }
+        UiAction::LanStartMatch => {
+            if let Some(mut l) = lan { l.0.map_id = ms.map_id; if let Err(e) = l.0.start_match() { ms.note = e; } }
+        }
+        UiAction::LanDisconnect => { commands.remove_resource::<LanSessionResource>(); }
+        UiAction::BackToMenu => {
+                next_phase.set(AppPhase::Menu);
+        }
+        UiAction::SelectBuild(bk) => {
+            build.0 = if build.0 == Some(*bk) { None } else { Some(*bk) };
+            aim.0 = None;
+        }
+        UiAction::SelectSkill(p) => {
+            aim.0 = if aim.0 == Some(*p) { None } else { Some(*p) };
+            build.0 = None;
+        }
+        UiAction::QueueUnit(uk) => { pending.0.push(Cmd::QueueUnit { unit: *uk }); }
+        UiAction::CancelSlot { building_id, slot } => { pending.0.push(Cmd::CancelQueue { building_id: *building_id, slot: *slot as u32 }); }
+        UiAction::OrderStop => {
+            if let Some(sim) = &sim {
+                let ids: Vec<u32> = local_sel.0.iter().copied().filter(|&id| sim.world.unit(id).is_some()).collect();
+                if !ids.is_empty() { pending.0.push(Cmd::Stop { units: ids }); }
+            }
+        }
+        UiAction::OrderHold => {
+            if let Some(sim) = &sim {
+                let ids: Vec<u32> = local_sel.0.iter().copied().filter(|&id| sim.world.unit(id).is_some()).collect();
+                if !ids.is_empty() { pending.0.push(Cmd::Hold { units: ids }); }
+            }
+        }
+        UiAction::OrderAttackMove => { mode.0 = SelectionMode::AttackMove; }
+        UiAction::OrderDeploy => {
+            if let Some(sim) = &sim {
+                let mcvs: Vec<u32> = local_sel.0.iter().copied().filter(|&id| sim.world.unit(id).map_or(false, |u| crate::rules::defs::is_mcv(u.kind))).collect();
+                if !mcvs.is_empty() { pending.0.push(Cmd::DeployMcv { units: mcvs }); }
+            }
+        }
+        UiAction::OrderRepair => {
+            if let Some(sim) = &sim {
+                for &id in &local_sel.0 { if sim.world.building(id).map_or(false, |b| b.team == sim.local_team) { pending.0.push(Cmd::RepairBuilding { building_id: id }); } }
+            }
+        }
+        UiAction::OrderSell => {
+            if let Some(sim) = &sim {
+                for &id in &local_sel.0 { if sim.world.building(id).map_or(false, |b| b.team == sim.local_team && b.kind != hq_for_faction(sim.world.players[b.team as usize].faction)) { pending.0.push(Cmd::SellBuilding { building_id: id }); } }
+            }
+        }
+        UiAction::SelectAllArmy => {
+            if let Some(sim) = &sim {
+                local_sel.0 = sim.world.units.iter().flatten().filter(|u| u.team == sim.local_team && u.hp > 0 && u.kind != UnitKind::BrigadeMcv && u.kind != UnitKind::SwarmMcv).map(|u| u.id).collect();
+            }
+        }
+    }
+}
+
+fn start_single_match(
+    commands: &mut Commands,
+    cfg: crate::sim::MatchConfig,
+    _map_id: usize,
+    _a: u8,
+    _b: u8,
+    settings: &GameSettings,
+    next_phase: &mut NextState<AppPhase>,
+) {
+    let pm = PendingMatch {
+        config: cfg,
+        local_team: 0,
+        mode: MatchMode::SinglePlayer,
+        demo: None,
+        camera_override: None,
+    };
+    let (world, rig) = crate::session::create_world_for_match(&pm, settings);
+    commands.insert_resource(pm);
+    commands.insert_resource(GameSim {
+        world,
+        local_team: 0,
+        accum: 0.0,
+        carry_cmds: Vec::new(),
+        events: Vec::new(),
+        alpha: 0.0,
+        mode: MatchMode::SinglePlayer,
+    });
+    commands.insert_resource(rig);
+    next_phase.set(AppPhase::Match);
+}
+
+/// Called by UI Update when LAN transitions to Playing.
+fn watch_lan_auto_start(
+    mut commands: Commands,
+    lan: Option<Res<LanSessionResource>>,
+    settings: Res<GameSettings>,
+    mut next_phase: ResMut<NextState<AppPhase>>,
+    mut started: Local<bool>,
+    state: Res<State<AppPhase>>,
+) {
+    if *state != AppPhase::Menu { *started = false; return; }
+    if *started { return; }
+    let Some(lan) = lan else { return };
+    if lan.0.phase == LanPhase::Playing && lan.0.match_config.is_some() {
+        *started = true;
+        let cfg = *lan.0.match_config.as_ref().unwrap();
+        let local_team = lan.0.local_slot();
+        let pm = PendingMatch {
+            config: cfg,
+            local_team,
+            mode: MatchMode::Lan,
+            demo: None,
+            camera_override: None,
+        };
+        let (world, rig) = crate::session::create_world_for_match(&pm, &settings);
+        commands.insert_resource(pm);
+        commands.insert_resource(GameSim {
+            world,
+            local_team,
+            accum: 0.0,
+            carry_cmds: Vec::new(),
+            events: Vec::new(),
+            alpha: 0.0,
+            mode: MatchMode::Lan,
+        });
+        commands.insert_resource(rig);
+        next_phase.set(AppPhase::Match);
+    }
+}
+
+pub fn btn_base(action: UiAction, w: f32, h: f32, active: bool) -> impl Bundle {
+    (
+        Button,
+        Hovered::default(),
+        action,
+        Node {
+            width: px(w), height: px(h), min_width: px(0.0),
+            flex_direction: FlexDirection::Column, align_items: AlignItems::Center, justify_content: JustifyContent::Center,
+            padding: UiRect::axes(px(6.0), px(3.0)), border: UiRect::all(px(1.0)), row_gap: px(2.0), flex_shrink: 0.0, ..default()
+        },
+        BackgroundColor(if active { BG_ACTIVE } else { BG_CARD }),
+        BorderColor::all(if active { CYAN } else { BORDER }),
+    )
+}
+
+pub fn text(content: impl Into<String>, size: f32, color: Color) -> impl Bundle {
+    (
+        Text::new(content.into()),
+        TextFont { font_size: FontSize::Px(size), ..default() },
+        TextColor(color),
+    )
+}
+
+pub fn bold_text(content: impl Into<String>, size: f32, color: Color) -> impl Bundle {
+    (text(content, size, color), BoldText)
+}
+
+fn unit_role_short(uk: UnitKind) -> &'static str {
+    let ud = uk.def();
+    if ud.jammer_radius > 0 { return "电子干扰"; }
+    if ud.bvr_spotter { return "侦察引导"; }
+    match ud.weapon.kind {
+        WeaponKind::Laser => "激光反导",
+        WeaponKind::Ciws => "近防拦截",
+        WeaponKind::Artillery | WeaponKind::RocketSalvo => "超视距火炮",
+        WeaponKind::LmrSwarm => "巡飞弹群",
+        WeaponKind::Suicide => "自爆蜂群",
+        _ if ud.air => "空中平台",
+        _ => "装甲突击",
     }
 }

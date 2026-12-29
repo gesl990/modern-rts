@@ -1,0 +1,42 @@
+[
+  {
+    "name": "MBT_Heavy_APS",
+    "vertices": 2064,
+    "triangles": 688
+  },
+  {
+    "name": "MLRS_Heavy",
+    "vertices": 2532,
+    "triangles": 844
+  },
+  {
+    "name": "LaserAD_Heavy",
+    "vertices": 1632,
+    "triangles": 544
+  },
+  {
+    "name": "EW_Armor_B",
+    "vertices": 1632,
+    "triangles": 544
+  },
+  {
+    "name": "LMR_Launcher_Swarm",
+    "vertices": 3072,
+    "triangles": 1024
+  },
+  {
+    "name": "Heavy_Mech_Swarm",
+    "vertices": 648,
+    "triangles": 216
+  },
+  {
+    "name": "FPV_Quad_Swarm",
+    "vertices": 1440,
+    "triangles": 480
+  },
+  {
+    "name": "Radar_Brigade",
+    "vertices": 432,
+    "triangles": 144
+  }
+]

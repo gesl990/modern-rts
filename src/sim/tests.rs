@@ -1,0 +1,270 @@
+use crate::core::fog::{EXPLORED, UNSEEN, VISIBLE};
+use crate::core::grid::Terrain;
+use crate::core::pathfind::find_path;
+use crate::core::{sub_from_cell, SUB};
+use crate::rules::defs::{BuildingKind, Faction, UnitKind};
+use crate::rules::orders::{Cmd};
+
+use super::{SimEvent, SimWorld};
+
+fn bare_sim(factions: [Faction; 2]) -> SimWorld {
+    let cfg = super::MatchConfig {
+        map_id: 0,
+        factions,
+        ai_enabled: [false, false],
+        difficulty: 1,
+        seed: 42,
+    };
+    let mut sim = SimWorld::new(cfg);
+    sim.units = vec![None];
+    sim.buildings = vec![None];
+    sim.grid = crate::core::grid::Grid::new(0);
+    sim.players[0].energy = 100_000;
+    sim.players[1].energy = 100_000;
+    sim.players[0].compute = 100_000;
+    sim.players[1].compute = 100_000;
+    // Far corner outposts keep both sides alive without interfering with test geometry.
+    sim.spawn_building(BuildingKind::BrigadeHq, 0, 2, 2, true);
+    sim.spawn_building(BuildingKind::SwarmHive, 1, 66, 66, true);
+    sim.recompute_power_and_fog();
+    sim
+}
+
+fn run_ticks(sim: &mut SimWorld, n: u32, local_cmds: &[(u32, u8, Cmd)]) -> Vec<SimEvent> {
+    let mut all_events = Vec::new();
+    for _ in 0..n {
+        let t = sim.tick;
+        let mut inputs = [Vec::new(), Vec::new()];
+        for &(at, team, ref c) in local_cmds {
+            if at == t { inputs[team as usize].push(c.clone()); }
+        }
+        sim.step(&inputs);
+        all_events.extend(sim.drain_events());
+    }
+    all_events
+}
+
+#[test]
+fn pathfinding_crosses_river_only_on_bridges_and_best_effort() {
+    let grid = crate::core::grid::Grid::new(0);
+    // Pick row y=30 (not bridge): crossing river x≈36 is impossible on a single straight row,
+    // full path from west bank to east bank MUST cross water only via Bridge terrain.
+    let path = find_path(&grid, (20, 30), (52, 30), false, 6000);
+    assert!(!path.is_empty(), "should find path around bridges");
+    for &(x, y) in &path {
+        assert!(grid.get_terrain(x, y).ground_passable(), "path stepped on impassable ({x},{y})");
+        if grid.get_terrain(x, y) == Terrain::Water {
+            panic!("path stepped into water!");
+        }
+    }
+    // Destination inside water -> best_effort still returns a non-empty approach path.
+    let water_row = (0..40i32).find(|&y| grid.get_terrain(36, y) == Terrain::Water).unwrap_or(25);
+    let p2 = find_path(&grid, (20, 30), (36, water_row), false, 6000);
+    assert!(!p2.is_empty(), "best_effort should return approach path toward unreachable water goal");
+}
+
+#[test]
+fn fog_states_and_temporary_reveal_decay() {
+    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let rid = sim.spawn_unit(UnitKind::BrigadeRecon, 0, sub_from_cell(18), sub_from_cell(18));
+    sim.recompute_power_and_fog();
+    assert_eq!(sim.fog.vis_at(0, 18, 18), VISIBLE);
+    // Far enemy base is unseen by player 0 (except nothing there).
+    assert_eq!(sim.fog.vis_at(0, 66, 66), UNSEEN);
+    // Move recon far away -> previously seen area becomes EXPLORED (memory remains).
+    if let Some(u) = sim.units[rid as usize].as_mut() {
+        u.x = sub_from_cell(58); u.z = sub_from_cell(58);
+    }
+    sim.recompute_power_and_fog();
+    assert_eq!(sim.fog.vis_at(0, 18, 18), EXPLORED);
+    // Temporary recon power reveals a dark area then decays back to EXPLORED.
+    let inputs = [vec![Cmd::SupportPower { power: 1, x: 30, z: 30 }], Vec::new()];
+    sim.step(&inputs);
+    assert_eq!(sim.fog.vis_at(0, 30, 30), VISIBLE);
+    run_ticks(&mut sim, 210, &[]);
+    assert_eq!(sim.fog.vis_at(0, 30, 30), EXPLORED);
+}
+
+#[test]
+fn dual_resource_economy_and_power_brownout() {
+    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let e0 = sim.players[0].energy;
+    let c0 = sim.players[0].compute;
+    run_ticks(&mut sim, 20, &[]); // 1 second
+    assert!(sim.players[0].energy > e0, "energy must increase over time");
+    assert!(sim.players[0].compute > c0, "compute must increase over time");
+    // Build enough high-load structures (laser 36, EW 38) to exceed HQ gen 80 -> brownout.
+    sim.spawn_building(BuildingKind::LaserSite, 0, 10, 10, true);
+    sim.spawn_building(BuildingKind::LaserSite, 0, 10, 13, true);
+    sim.spawn_building(BuildingKind::EwStation, 0, 13, 10, true);
+    sim.step(&[Vec::new(), Vec::new()]);
+    assert!(sim.players[0].brownout, "heavy load must trigger brownout");
+    assert!(sim.players[0].power_load > sim.players[0].power_gen);
+    // Add an energy plant -> brownout resolves.
+    sim.spawn_building(BuildingKind::EnergyPlant, 0, 13, 13, true);
+    sim.step(&[Vec::new(), Vec::new()]);
+    assert!(!sim.players[0].brownout);
+}
+
+#[test]
+fn bvr_fire_requires_spotter_and_ew_cuts_link() {
+    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    // Howitzer at (15,30); target EnergyPlant at (31,30) — 16 cells away (outside sight 9, inside range 20).
+    sim.spawn_unit(UnitKind::BrigadeHowitzer, 0, sub_from_cell(15), sub_from_cell(30));
+    let target = sim.spawn_building(BuildingKind::EnergyPlant, 1, 30, 29, true).unwrap();
+    sim.recompute_power_and_fog();
+    let hp_full = sim.building(target).unwrap().hp;
+    run_ticks(&mut sim, 40, &[]);
+    assert_eq!(sim.building(target).unwrap().hp, hp_full, "no spotter -> cannot BVR shell distant target");
+
+    // Add precision recon drone near target -> BVR fire solutions + damage.
+    sim.spawn_unit(UnitKind::BrigadeRecon, 0, sub_from_cell(26), sub_from_cell(30));
+    let ev = run_ticks(&mut sim, 140, &[]);
+    let hp_spotted = sim.building(target).unwrap().hp;
+    assert!(hp_spotted < hp_full, "recon spotter must enable BVR artillery damage ({hp_spotted} vs {hp_full})");
+    assert!(ev.iter().any(|e| matches!(e, SimEvent::DataLink { .. })), "BVR shot must emit tactical data link event");
+
+    // Now jam the howitzer directly with an enemy EW station nearby -> BVR data-link breaks.
+    sim.spawn_building(BuildingKind::JammerNode, 1, 18, 30, true);
+    run_ticks(&mut sim, 30, &[]); // let jam aura settle and in-flight shells land
+    let hp_jam_start = sim.building(target).unwrap().hp;
+    run_ticks(&mut sim, 100, &[]);
+    assert_eq!(sim.building(target).unwrap().hp, hp_jam_start, "EW jamming must break BVR fire control link");
+}
+
+#[test]
+fn laser_and_ciws_intercept_missiles_reducing_damage() {
+    fn scenario(defend: bool) -> i32 {
+        let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+        let hq = sim.spawn_building(BuildingKind::BrigadeHq, 0, 19, 19, true).unwrap();
+        if defend {
+            sim.spawn_building(BuildingKind::LaserSite, 0, 17, 24, true);
+            sim.spawn_building(BuildingKind::LaserSite, 0, 22, 24, true);
+            sim.spawn_building(BuildingKind::CiwsSite, 0, 19, 24, true);
+            sim.spawn_building(BuildingKind::CiwsSite, 0, 17, 19, true);
+        }
+        sim.recompute_power_and_fog();
+        let hp_before = sim.building(hq).unwrap().hp;
+        // Spawn three waves of 6 AT missiles flying from west (range ~12 cells) toward HQ.
+        for wave in 0..3u32 {
+            let start_tick = sim.tick + wave * 12;
+            for k in 0..6 {
+                let z = 19 + (k % 3) as i32;
+                sim.test_spawn_missile(1, sub_from_cell(8), sub_from_cell(z), sub_from_cell(20), sub_from_cell(20), hq);
+            }
+            let _ = start_tick;
+            run_ticks(&mut sim, 12, &[]);
+        }
+        run_ticks(&mut sim, 120, &[]);
+        hp_before - sim.building(hq).unwrap().hp
+    }
+    let open_dmg = scenario(false);
+    let defended_dmg = scenario(true);
+    assert!(open_dmg > 2000, "undefended HQ should take heavy missile damage, got {open_dmg}");
+    assert!(defended_dmg * 3 < open_dmg, "laser+CIWS must intercept most missiles: defended {defended_dmg} vs open {open_dmg}");
+}
+
+#[test]
+fn tank_aps_blocks_initial_missiles_but_can_be_saturated() {
+    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let mbt = sim.spawn_unit(UnitKind::BrigadeMbt, 0, sub_from_cell(24), sub_from_cell(24));
+    sim.recompute_power_and_fog();
+    // Two incoming missiles -> APS absorbs both.
+    for k in 0..2 {
+        sim.test_spawn_missile(1, sub_from_cell(16 + k), sub_from_cell(24), sub_from_cell(24), sub_from_cell(24), mbt);
+        run_ticks(&mut sim, 10, &[]);
+    }
+    assert_eq!(sim.unit(mbt).unwrap().hp, sim.unit(mbt).unwrap().kind.def().max_hp, "APS must block first two missiles");
+    // Big simultaneous volley of 12 -> exhausts APS charges and leaks hits.
+    for k in 0..8 {
+        sim.test_spawn_missile(1, sub_from_cell(14 + (k % 4) as i32), sub_from_cell(20 + (k % 7) as i32), sub_from_cell(24), sub_from_cell(24), mbt);
+    }
+    run_ticks(&mut sim, 40, &[]);
+    assert!(sim.unit(mbt).unwrap().hp < sim.unit(mbt).unwrap().kind.def().max_hp, "saturated APS should leak hits to tank hull");
+}
+
+#[test]
+fn loitering_munition_swarm_loiters_then_dives_on_target() {
+    let mut sim = bare_sim([Faction::Swarm, Faction::HeavyBrigade]);
+    let launcher = sim.spawn_unit(UnitKind::SwarmLmr, 0, sub_from_cell(16), sub_from_cell(24));
+    sim.recompute_power_and_fog();
+    // Command AttackGround to launch loitering swarm toward point (30,24) with NO target there yet.
+    let cmds = [(sim.tick, 0, Cmd::AttackGround { units: vec![launcher], x: 30, z: 24 })];
+    run_ticks(&mut sim, 5, &cmds);
+    assert!(sim.lmrs.len() >= 8, "swarm launcher must release a multi-munition salvo (got {})", sim.lmrs.len());
+    run_ticks(&mut sim, 70, &[]); // let swarm reach & orbit target area
+    assert!(sim.lmrs.iter().flatten().any(|l| l.stage == super::LmrStage::Loiter), "munitions must enter loiter orbit stage");
+
+    // Now place an enemy target right inside the loiter patrol zone -> seeker locks and dives.
+    let tgt = sim.spawn_building(BuildingKind::EnergyPlant, 1, 29, 23, true).unwrap();
+    sim.recompute_power_and_fog();
+    let hp0 = sim.building(tgt).unwrap().hp;
+    run_ticks(&mut sim, 200, &[]);
+    let alive_hp = sim.building(tgt).map(|b| b.hp).unwrap_or(0);
+    assert!(alive_hp < hp0, "loitering munitions must dive and damage target ({alive_hp} vs {hp0})");
+}
+
+#[test]
+fn ew_emp_paralyzes_drones_and_units_then_recovers() {
+    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let enemy = sim.spawn_unit(UnitKind::BrigadeIfv, 1, sub_from_cell(30), sub_from_cell(30));
+    sim.recompute_power_and_fog();
+    let mv = [Cmd::Move { units: vec![enemy], x: 42, z: 30, attack_move: false }];
+    let cur_tick = sim.tick; run_ticks(&mut sim, 15, &[(cur_tick, 1, mv[0].clone())]);
+    let pos_before_emp = (sim.unit(enemy).unwrap().x, sim.unit(enemy).unwrap().z);
+    // Fire EMP support power centered on enemy vehicle (player 0).
+    sim.step(&[vec![Cmd::SupportPower { power: 0, x: 30, z: 30 }], Vec::new()]);
+    assert!(sim.unit(enemy).unwrap().emp_ticks > 0);
+    run_ticks(&mut sim, 20, &[]);
+    let pos_during_emp = (sim.unit(enemy).unwrap().x, sim.unit(enemy).unwrap().z);
+    assert!((pos_during_emp.0 - pos_before_emp.0).abs() < 400, "EMP must paralyze movement");
+    run_ticks(&mut sim, 220, &[]);
+    let pos_after = (sim.unit(enemy).unwrap().x, sim.unit(enemy).unwrap().z);
+    assert!(sim.unit(enemy).unwrap().emp_ticks == 0, "EMP must expire after timer");
+    assert!(pos_after.0 > pos_during_emp.0 + SUB, "unit must resume moving after EMP wears off");
+}
+
+#[test]
+fn mcv_deploy_building_placement_and_production_queue() {
+    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let mcv = sim.spawn_unit(UnitKind::BrigadeMcv, 0, sub_from_cell(26), sub_from_cell(20));
+    sim.step(&[vec![Cmd::DeployMcv { units: vec![mcv] }], Vec::new()]);
+    assert!(sim.has_completed_building(0, BuildingKind::BrigadeHq));
+    // Place EnergyPlant and ArmorFactory via real commands near new HQ.
+    sim.step(&[vec![Cmd::PlaceBuilding { kind: BuildingKind::EnergyPlant, x: 21, z: 18 }], Vec::new()]);
+    assert_eq!(sim.count_buildings(0, BuildingKind::EnergyPlant, true), 1, "energy plant must be placed first");
+    run_ticks(&mut sim, BuildingKind::EnergyPlant.def().build_ticks + 5, &[]);
+    sim.step(&[vec![Cmd::PlaceBuilding { kind: BuildingKind::ArmorFactory, x: 27, z: 23 }], Vec::new()]);
+    assert_eq!(sim.count_buildings(0, BuildingKind::ArmorFactory, true), 1, "factory must be placed after prereq complete");
+    let build_wait = BuildingKind::EnergyPlant.def().build_ticks.max(BuildingKind::ArmorFactory.def().build_ticks) + 20;
+    run_ticks(&mut sim, build_wait, &[]);
+    assert!(sim.has_completed_building(0, BuildingKind::ArmorFactory));
+    let e_before = sim.players[0].energy;
+    sim.step(&[vec![Cmd::QueueUnit { unit: UnitKind::BrigadeMbt }], Vec::new()]);
+    assert!(sim.players[0].energy < e_before, "queuing MBT must spend energy upfront");
+    run_ticks(&mut sim, UnitKind::BrigadeMbt.def().build_ticks + 10, &[]);
+    assert!(sim.count_units(0, UnitKind::BrigadeMbt) >= 1, "completed MBT must spawn from factory");
+}
+
+#[test]
+fn determinism_identical_inputs_produce_identical_hashes() {
+    let cfg = super::MatchConfig { map_id: 1, factions: [Faction::HeavyBrigade, Faction::Swarm], ai_enabled: [false, true], difficulty: 2, seed: 777 };
+    let mut a = SimWorld::new(cfg);
+    let mut b = SimWorld::new(cfg);
+    for t in 0..600u32 {
+        let mut in0 = Vec::new();
+        if t == 10 {
+            in0.push(Cmd::PlaceBuilding { kind: BuildingKind::EnergyPlant, x: 14, z: 10 });
+        }
+        if t == 200 {
+            in0.push(Cmd::SupportPower { power: 1, x: 35, z: 35 });
+        }
+        a.step(&[in0.clone(), Vec::new()]);
+        b.step(&[in0, Vec::new()]);
+        a.drain_events();
+        b.drain_events();
+        if t % 50 == 0 {
+            assert_eq!(a.state_hash(), b.state_hash(), "desync at tick {t}");
+        }
+    }
+}
