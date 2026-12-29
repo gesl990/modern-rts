@@ -3,7 +3,7 @@ use crate::core::grid::Terrain;
 use crate::core::pathfind::find_path;
 use crate::core::{sub_from_cell, SUB};
 use crate::rules::defs::{BuildingKind, Faction, UnitKind};
-use crate::rules::orders::{Cmd};
+use crate::rules::orders::{Cmd, Order};
 
 use super::{SimEvent, SimWorld};
 
@@ -266,5 +266,34 @@ fn determinism_identical_inputs_produce_identical_hashes() {
         if t % 50 == 0 {
             assert_eq!(a.state_hash(), b.state_hash(), "desync at tick {t}");
         }
+    }
+}
+
+
+#[test]
+fn ai_commander_does_not_target_enemy_buildings_hidden_by_fog() {
+    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    // Keep the enemy HQ outside every friendly vision source and assemble a full attack wave.
+    let mut attackers = Vec::new();
+    for i in 0..11 {
+        attackers.push(sim.spawn_unit_near(
+            UnitKind::BrigadeMbt,
+            0,
+            15 + (i % 4) as i32,
+            15 + (i / 4) as i32,
+        ));
+    }
+    sim.tick = 20; // deterministic commander decision tick for team 0
+    assert!(!sim.fog.cell_visible(0, 66, 66), "enemy HQ must remain hidden in this scenario");
+
+    sim.run_ai_commander(0);
+
+    for id in attackers {
+        let unit = sim.unit(id).expect("attacking unit must remain alive");
+        assert!(
+            matches!(unit.order, Order::Idle),
+            "AI issued an order against a hidden enemy building (unit {id}: {:?})",
+            unit.order
+        );
     }
 }
