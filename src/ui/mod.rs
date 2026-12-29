@@ -429,19 +429,7 @@ fn page_single(p: &mut ChildSpawnerCommands, ms: &MenuState, icons: &IconBank) {
             row.spawn(btn_base(UiAction::PickDiff(d), 164.0, 40.0, ms.difficulty == d)).with_child(text(label, 13.0, TEXT_MAIN));
         }
     });
-    p.spawn(bold_text("单位与建筑阵容预览（点击图标可直接查看造价）", 16.0, TEXT_DIM));
-    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(6.0), flex_wrap: FlexWrap::Wrap, row_gap: px(6.0), ..default() }).with_children(|grid| {
-        for &uk in UnitKind::for_faction(ms.faction) {
-            let ud = uk.def();
-            grid.spawn(Node {
-                width: px(92.0), height: px(78.0), flex_direction: FlexDirection::Column, align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center, border: UiRect::all(px(1.0)), ..default()
-            }).insert(BackgroundColor(BG_CARD)).insert(BorderColor::all(BORDER)).with_children(|card| {
-                card.spawn((ImageNode::new(icons.unit(uk)), Node { width: px(40.0), height: px(40.0), ..default() }));
-                card.spawn(text(format!("{} E{} C{}", ud.short_zh, ud.cost_e, ud.cost_c), 10.5, TEXT_MAIN));
-            });
-        }
-    });
+    p.spawn(text("阵营与地图选择将在开始后生效。", 12.0, TEXT_DIM));
     p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(10.0), margin: UiRect::top(px(4.0)), ..default() }).with_children(|row| {
         row.spawn(btn_base(UiAction::StartSingle, 250.0, 46.0, true)).with_child(bold_text("开始遭遇战部署", 18.0, TEXT_MAIN));
         row.spawn(text("单局目标：摧毁敌方总部主基地。AI 会在模拟内自主运营与发展。", 12.0, TEXT_DIM)).insert(Node { width: px(236.0), ..default() });
