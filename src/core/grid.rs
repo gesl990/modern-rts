@@ -35,13 +35,15 @@ impl Terrain {
 }
 
 /// Map identifiers are stable in saved matches and LAN messages.
-pub const MAP_CATALOG: [(usize, &str, &str); 6] = [
+pub const MAP_CATALOG: [(usize, &str, &str); 8] = [
     (0, "北岭走廊", "河道贯穿战区，侧翼山地分布"),
     (1, "高地隘口", "山脊靠近两岸，通道较窄"),
     (2, "中央枢纽", "城区节点分布在河流两侧"),
     (3, "松林河湾", "分散高地与林地环绕河谷"),
     (4, "赤岩台地", "岩质高地分布在外侧边缘"),
-    (5, "南岸工区", "沿岸城区与支路连接主干道"),
+    (5, "南岸工区", "沿岸工业区与支路连接主干道"),
+    (6, "湖畔矿区", "湖泊、矿区场坪与围墙围合的工业设施"),
+    (7, "海湾边缘", "沿岸海湾、狭长陆地与工业围墙"),
 ];
 
 pub fn river_center_x(y: usize) -> i32 {
@@ -51,6 +53,17 @@ pub fn river_center_x(y: usize) -> i32 {
 
 pub fn is_bridge_row(y: usize) -> bool {
     (14..=16).contains(&y) || (35..=37).contains(&y) || (56..=58).contains(&y)
+}
+
+/// Fixed perimeter cells for industrial compounds. Roads crossing them remain open.
+pub fn compound_perimeter(map_id: usize, x: i32, z: i32) -> bool {
+    let (x0, z0, x1, z1) = match map_id {
+        6 => (19, 19, 28, 28),
+        7 => (46, 43, 55, 52),
+        _ => return false,
+    };
+    ((x == x0 || x == x1) && (z0..=z1).contains(&z))
+        || ((z == z0 || z == z1) && (x0..=x1).contains(&x))
 }
 
 pub struct Grid {
@@ -106,6 +119,8 @@ impl Grid {
             2 => &[(24, 24, 28, 29), (43, 42, 47, 47), (13, 21, 17, 26), (54, 45, 58, 50)],
             3 => &[(5, 20, 10, 27), (19, 43, 24, 47), (48, 12, 53, 16), (62, 44, 66, 50)],
             4 => &[(4, 36, 10, 44), (20, 53, 25, 58), (47, 6, 54, 11), (62, 25, 67, 33)],
+            6 => &[(7, 24, 10, 29), (48, 10, 52, 14), (45, 59, 49, 64)],
+            7 => &[(15, 47, 19, 51), (44, 28, 47, 32), (57, 35, 61, 38)],
             5 => &[(17, 5, 22, 9), (8, 45, 12, 50), (48, 58, 53, 63), (60, 12, 64, 17)],
             _ => &[(22, 7, 27, 11), (45, 60, 50, 64), (8, 30, 12, 35), (59, 37, 63, 42)],
         };
@@ -140,6 +155,24 @@ impl Grid {
                 }
             }
         }
+        // Additional natural waterways stay clear of the main river and its bridges.
+        if map_id == 6 || map_id == 7 {
+            for z in 0..MAP_H as i32 {
+                for x in 0..MAP_W as i32 {
+                    let water = if map_id == 6 {
+                        let dx = (x - 14) as f32 / 8.0;
+                        let dz = (z - 39) as f32 / 10.0;
+                        dx * dx + dz * dz < 1.0
+                    } else {
+                        let coast = 65.0 - 16.0 * (1.0 - ((z as f32 - 13.0) / 17.0).abs()).max(0.0);
+                        x as f32 > coast
+                    };
+                    if water && (x - river_center_x(z as usize)).abs() > 6 {
+                        g.set_terrain(x, z, Terrain::Water);
+                    }
+                }
+            }
+        }
         // Diagonal main roads linking spawns to the central bridge.
         for i in 0..40i32 {
             g.paint_road(10 + i, 12 + i * 23 / 39);
@@ -150,6 +183,16 @@ impl Grid {
             for i in 0..20 {
                 g.paint_road(17 + i, 23 + i / 5);
                 g.paint_road(42 + i, 47 - i / 5);
+            }
+        }
+        // Solid industrial perimeter. Road cells form gates and stay traversable.
+        for z in 0..MAP_H as i32 {
+            for x in 0..MAP_W as i32 {
+                if compound_perimeter(map_id, x, z)
+                    && !matches!(g.get_terrain(x, z), Terrain::Road | Terrain::Water | Terrain::Bridge)
+                {
+                    g.set_terrain(x, z, Terrain::Ridge);
+                }
             }
         }
         // Clear spawn plateaus (10,11), (11,10), (60,60), (61,60) etc.

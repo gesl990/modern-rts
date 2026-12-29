@@ -47,6 +47,9 @@ pub enum BuildingKind {
     LaserNest,
     MicroCiws,
     JammerNode,
+    SolarStation,
+    NuclearStation,
+    OreProcessing,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -84,15 +87,17 @@ pub const SWARM_UNITS: [UnitKind; 10] = [
     UnitKind::SwarmLmr, UnitKind::SwarmBomber, UnitKind::SwarmCiws, UnitKind::SwarmJammer,
     UnitKind::SwarmRocket, UnitKind::SwarmHeavy,
 ];
-pub const HEAVY_BLDGS: [BuildingKind; 9] = [
+pub const HEAVY_BLDGS: [BuildingKind; 12] = [
     BuildingKind::BrigadeHq, BuildingKind::EnergyPlant, BuildingKind::ComputeCenter,
     BuildingKind::ArmorFactory, BuildingKind::ArtilleryYard, BuildingKind::RadarStation,
     BuildingKind::LaserSite, BuildingKind::CiwsSite, BuildingKind::EwStation,
+    BuildingKind::SolarStation, BuildingKind::NuclearStation, BuildingKind::OreProcessing,
 ];
-pub const SWARM_BLDGS: [BuildingKind; 9] = [
+pub const SWARM_BLDGS: [BuildingKind; 12] = [
     BuildingKind::SwarmHive, BuildingKind::FusionCell, BuildingKind::EdgeCompute,
     BuildingKind::DroneAssembly, BuildingKind::AeroHive, BuildingKind::RelayMast,
     BuildingKind::LaserNest, BuildingKind::MicroCiws, BuildingKind::JammerNode,
+    BuildingKind::SolarStation, BuildingKind::NuclearStation, BuildingKind::OreProcessing,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -281,11 +286,17 @@ pub fn bld_def(k: BuildingKind) -> &'static BuildingDef {
         BuildingDef { kind: BuildingKind::LaserNest, faction: Faction::Swarm, name_zh: "激光反蜂群巢", short_zh: "激光巢", icon: "b_laser_s", w: 2, h: 2, max_hp: 1350, cost_e: 360, cost_c: 140, build_ticks: 115, energy_per_sec: 0, compute_per_sec: 0, power_gen: 0, power_load: 28, sight: 10, detect: 10, jammer_radius: 0, weapon: w_laser(12, 80, 9), requires: None },
         BuildingDef { kind: BuildingKind::MicroCiws, faction: Faction::Swarm, name_zh: "弹幕拦截塔", short_zh: "拦截塔", icon: "b_ciws_s", w: 2, h: 2, max_hp: 1600, cost_e: 260, cost_c: 50, build_ticks: 90, energy_per_sec: 0, compute_per_sec: 0, power_gen: 0, power_load: 10, sight: 10, detect: 8, jammer_radius: 0, weapon: w_ciws(8, 22, 4), requires: None },
         BuildingDef { kind: BuildingKind::JammerNode, faction: Faction::Swarm, name_zh: "电磁压制节点", short_zh: "电战节点", icon: "b_jam_s", w: 2, h: 2, max_hp: 1200, cost_e: 260, cost_c: 190, build_ticks: 115, energy_per_sec: 0, compute_per_sec: 0, power_gen: 0, power_load: 30, sight: 11, detect: 6, jammer_radius: 13, weapon: w_none(), requires: None },
+        BuildingDef { kind: BuildingKind::SolarStation, faction: Faction::HeavyBrigade, name_zh: "太阳能电站", short_zh: "太阳能站", icon: "b_solar", w: 3, h: 3, max_hp: 1500, cost_e: 290, cost_c: 20, build_ticks: 120, energy_per_sec: 18, compute_per_sec: 0, power_gen: 90, power_load: 0, sight: 7, detect: 0, jammer_radius: 0, weapon: w_none(), requires: None },
+        BuildingDef { kind: BuildingKind::NuclearStation, faction: Faction::HeavyBrigade, name_zh: "核能电站", short_zh: "核电站", icon: "b_nuclear", w: 3, h: 3, max_hp: 2600, cost_e: 550, cost_c: 60, build_ticks: 210, energy_per_sec: 32, compute_per_sec: 0, power_gen: 180, power_load: 0, sight: 7, detect: 0, jammer_radius: 0, weapon: w_none(), requires: None },
+        BuildingDef { kind: BuildingKind::OreProcessing, faction: Faction::HeavyBrigade, name_zh: "矿石加工厂", short_zh: "矿石厂", icon: "b_ore", w: 3, h: 3, max_hp: 2100, cost_e: 380, cost_c: 35, build_ticks: 150, energy_per_sec: 20, compute_per_sec: 0, power_gen: 0, power_load: 12, sight: 7, detect: 0, jammer_radius: 0, weapon: w_none(), requires: None },
     ]);
     &all[k as usize]
 }
 
 impl BuildingKind {
+    pub fn shared(self) -> bool {
+        matches!(self, Self::SolarStation | Self::NuclearStation | Self::OreProcessing)
+    }
     pub fn def(self) -> &'static BuildingDef { bld_def(self) }
     pub fn for_faction(f: Faction) -> &'static [BuildingKind] {
         match f { Faction::HeavyBrigade => &HEAVY_BLDGS, Faction::Swarm => &SWARM_BLDGS }

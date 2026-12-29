@@ -76,6 +76,7 @@ fn load_fonts_and_icons(mut commands: Commands, asset_server: Res<AssetServer>) 
     let keys = [
         "u_mcv_b", "u_recon_b", "u_ifv_b", "u_mbt_b", "u_how_b", "u_mlrs_b", "u_laser_b", "u_ciws_b", "u_lmr_b", "u_ew_b",
         "u_mcv_s", "u_recon_s", "u_ugv_s", "u_fpv_s", "u_lmr_s", "u_bomber_s", "u_ciws_s", "u_jam_s", "u_rocket_s", "u_mech_s",
+        "b_solar", "b_nuclear", "b_ore",
         "b_hq_b", "b_power_b", "b_comp_b", "b_armor_b", "b_arty_b", "b_radar_b", "b_laser_b", "b_ciws_b", "b_ew_b",
         "b_hive_s", "b_fusion_s", "b_edge_s", "b_uavfac_s", "b_airfac_s", "b_relay_s", "b_laser_s", "b_ciws_s", "b_jam_s",
         "p_emp", "p_recon", "f_0", "f_1", "logo", "app_icon",

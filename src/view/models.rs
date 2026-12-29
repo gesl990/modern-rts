@@ -528,7 +528,7 @@ pub fn unit_model(kind: UnitKind, team: u8) -> ModelSpec {
 }
 
 pub fn building_model(kind: BuildingKind, team: u8) -> ModelSpec {
-    let team = kind.def().faction as u8;
+    let team = if kind.shared() { team } else { kind.def().faction as u8 };
     let heavy = team == 0;
     let (hull, up, accent) = if heavy { heavy_cols() } else { swarm_cols() };
     let concrete = [0.28, 0.30, 0.32];
@@ -568,6 +568,44 @@ pub fn building_model(kind: BuildingKind, team: u8) -> ModelSpec {
     parts.push(b(dark_concrete, [0.0, 0.16, -span * 0.28], [span * 0.22, 0.08, span * 0.18]));
 
     match kind {
+        BuildingKind::SolarStation => {
+            for x in [-0.78, 0.0, 0.78] {
+                for z in [-0.72, 0.18] {
+                    parts.push(c(GUNMETAL, [x, 0.30, z], [0.10, 0.35, 0.10]));
+                    parts.push(b([0.23, 0.29, 0.32], [x, 0.52, z], [0.70, 0.07, 0.78]).rot_x(0.18));
+                    parts.push(b([0.09, 0.22, 0.34], [x, 0.57, z], [0.64, 0.035, 0.72]).rot_x(0.18));
+                    for dx in [-0.16, 0.0, 0.16] {
+                        parts.push(b([0.34, 0.46, 0.53], [x + dx, 0.595, z], [0.012, 0.012, 0.66]).rot_x(0.18));
+                    }
+                }
+            }
+            parts.push(b(hull, [0.0, 0.36, 0.92], [1.85, 0.38, 0.40]));
+            parts.push(b(accent, [0.0, 0.44, 1.13], [1.4, 0.10, 0.03]).em(1.0));
+        }
+        BuildingKind::NuclearStation => {
+            parts.push(b(hull, [0.0, 0.38, 0.38], [2.1, 0.46, 1.0]));
+            for x in [-0.62, 0.62] {
+                parts.push(c(concrete, [x, 0.55, -0.42], [0.85, 0.70, 0.85]));
+                parts.push(c(up, [x, 1.05, -0.42], [0.75, 0.30, 0.75]));
+                parts.push(c(dark_concrete, [x, 1.22, -0.42], [0.79, 0.06, 0.79]));
+            }
+            for x in [-0.75, -0.38, 0.0, 0.38, 0.75] {
+                parts.push(b(GUNMETAL, [x, 0.65, 0.40], [0.22, 0.10, 0.62]));
+            }
+            parts.push(b(accent, [0.0, 0.38, 0.90], [1.8, 0.12, 0.04]).em(1.2));
+        }
+        BuildingKind::OreProcessing => {
+            parts.push(b(hull, [-0.42, 0.49, 0.0], [1.15, 0.66, 1.85]));
+            parts.push(b(up, [-0.42, 0.85, 0.0], [1.23, 0.09, 1.92]));
+            for z in [-0.62, 0.0, 0.62] {
+                parts.push(c(concrete, [0.65, 0.62, z], [0.55, 0.94, 0.55]));
+                parts.push(c(up, [0.65, 1.11, z], [0.57, 0.08, 0.57]));
+            }
+            for z in [-0.65, -0.32, 0.0, 0.32, 0.65] {
+                parts.push(b(GUNMETAL, [-0.42, 0.91, z], [0.85, 0.035, 0.12]));
+            }
+            parts.push(b(accent, [-0.42, 0.43, -0.94], [0.85, 0.10, 0.04]).em(1.0));
+        }
         BuildingKind::BrigadeHq => {
             parts.extend([
                 b(hull, [0.0, 0.42, 0.0], [2.1, 0.56, 2.1]),

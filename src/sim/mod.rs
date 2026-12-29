@@ -417,7 +417,7 @@ impl SimWorld {
 
     pub fn placement_valid_for(&self, team: u8, kind: BuildingKind, x: i32, z: i32, check_radius: bool) -> bool {
         let d = kind.def();
-        if d.faction != self.players[team as usize].faction { return false; }
+        if !kind.shared() && d.faction != self.players[team as usize].faction { return false; }
         if !self.grid.footprint_free(x, z, d.w, d.h) { return false; }
         if let Some(req) = d.requires {
             if !self.has_completed_building(team, req) { return false; }

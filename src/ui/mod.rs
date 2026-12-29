@@ -609,8 +609,8 @@ fn enter_hud_ui(
             left.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: px(4.0), row_gap: px(4.0), ..default() }).with_children(|g| {
                 for &bk in &BuildingKind::for_faction(faction)[1..] {
                     let bd = bk.def();
-                    g.spawn(btn_base(UiAction::SelectBuild(bk), 92.0, 74.0, false)).insert(CardKey::Build(bk)).with_children(|card| {
-                        card.spawn((ImageNode::new(ib.building(bk)), Node { width: px(38.0), height: px(38.0), ..default() }));
+                    g.spawn(btn_base(UiAction::SelectBuild(bk), 92.0, 62.0, false)).insert(CardKey::Build(bk)).with_children(|card| {
+                        card.spawn((ImageNode::new(ib.building(bk)), Node { width: px(29.0), height: px(29.0), ..default() }));
                         card.spawn(text(format!("{} E{}", bd.short_zh, bd.cost_e), 10.5, TEXT_MAIN));
                         if bd.cost_c > 0 {
                             card.spawn(text(format!("需算力 {}", bd.cost_c), 9.0, TEXT_DIM));

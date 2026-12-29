@@ -15,7 +15,7 @@ use bevy::mesh::Indices;
 use bevy::color::LinearRgba;
 
 use crate::core::fog::{EXPLORED, UNSEEN, VISIBLE};
-use crate::core::grid::Terrain;
+use crate::core::grid::{compound_perimeter, Terrain};
 use crate::core::{cell_from_sub, isqrt, MAP_H, MAP_W, SUB};
 use crate::rules::defs::{BuildingKind, UnitKind, WeaponKind};
 use crate::rules::orders::Order;
@@ -224,6 +224,9 @@ fn terrain_color(world: &SimWorld, x: i32, z: i32, t: Terrain) -> [f32; 4] {
 }
 
 pub fn cell_ground_height(world: &SimWorld, cx: i32, cz: i32) -> f32 {
+    if compound_perimeter(world.grid.map_id, cx, cz) && world.grid.get_terrain(cx, cz) == Terrain::Ridge {
+        return 0.0;
+    }
     match world.grid.get_terrain(cx, cz) {
         Terrain::Water => -0.34,
         Terrain::Ridge => 1.65,
@@ -526,6 +529,8 @@ fn setup_match_scene(
         3 => 7,
         4 => 35,
         5 => 24,
+        6 => 18,
+        7 => 27,
         _ => 13,
     };
 
@@ -596,14 +601,38 @@ fn setup_match_scene(
                 let lz = z as f32 + 0.5;
                 static_parts.push(Part { shape: Shape::Cyl, color: [0.22, 0.16, 0.10], emissive: 0.0, pos: Vec3::new(lx, 0.12, lz), rot: Vec3::new(0.0, (seed % 100) as f32 * 0.0628, std::f32::consts::FRAC_PI_2), scale: Vec3::new(0.10, 0.82, 0.10) });
             }
-            if t == Terrain::Urban && hash2(x, z) % 5 == 0 {
-                static_parts.push(Part { shape: Shape::Box, color: [0.38, 0.39, 0.40], emissive: 0.0, pos: Vec3::new(x as f32 + 0.35, 0.22, z as f32 + 0.3), rot: Vec3::new(0.0, 0.4, 0.0), scale: Vec3::new(0.5, 0.44, 0.18) });
-                static_parts.push(Part { shape: Shape::Box, color: [0.28, 0.29, 0.30], emissive: 0.0, pos: Vec3::new(x as f32 + 0.65, 0.10, z as f32 + 0.7), rot: Vec3::new(0.1, -0.3, 0.2), scale: Vec3::new(0.32, 0.20, 0.28) });
+            // Painted industrial apron markings remain traversable.
+            if t == Terrain::Urban && x % 3 == 0 && z % 3 == 0 {
+                static_parts.push(Part {
+                    shape: Shape::Box, color: [0.62, 0.53, 0.32], emissive: 0.0,
+                    pos: Vec3::new(x as f32 + 0.5, 0.025, z as f32 + 0.5),
+                    rot: Vec3::ZERO, scale: Vec3::new(0.70, 0.025, 0.055),
+                });
             }
-
+            // Industrial perimeter walls occupy the same cells used by ground pathing.
+            if t == Terrain::Ridge && compound_perimeter(world.grid.map_id, x, z) {
+                let x0 = x as f32 + 0.5;
+                let z0 = z as f32 + 0.5;
+                let along_x = compound_perimeter(world.grid.map_id, x - 1, z)
+                    || compound_perimeter(world.grid.map_id, x + 1, z);
+                let (sx, sz) = if along_x { (0.98, 0.20) } else { (0.20, 0.98) };
+                let part = |pos: Vec3, scale: Vec3, color: [f32; 3]| Part {
+                    shape: Shape::Box, color, emissive: 0.0, pos, rot: Vec3::ZERO, scale,
+                };
+                if world.grid.map_id == 6 {
+                    static_parts.push(part(Vec3::new(x0, 0.40, z0), Vec3::new(sx, 0.80, sz), [0.47, 0.46, 0.41]));
+                    static_parts.push(part(Vec3::new(x0, 0.83, z0), Vec3::new(sx, 0.06, sz + 0.03), [0.55, 0.53, 0.46]));
+                } else {
+                    static_parts.push(part(Vec3::new(x0, 0.25, z0), Vec3::new(sx, 0.50, sz * 1.5), [0.48, 0.42, 0.29]));
+                    for y in [0.53, 0.72, 0.91] {
+                        static_parts.push(part(Vec3::new(x0, y, z0), Vec3::new(sx, 0.025, sz * 0.35), [0.35, 0.38, 0.35]));
+                    }
+                    static_parts.push(part(Vec3::new(x0, 0.52, z0), Vec3::new(0.045, 0.85, 0.045), [0.36, 0.39, 0.36]));
+                }
+            }
             // Original rock scatter gives rough ground and ridge lines a readable,
             // irregular silhouette instead of leaving the whole map as a flat color tile.
-            if (t == Terrain::Rough || t == Terrain::Ridge) && hash2(x, z) % 9 == 0 {
+            if (t == Terrain::Rough || t == Terrain::Ridge) && !compound_perimeter(world.grid.map_id, x, z) && hash2(x, z) % 9 == 0 {
                 let seed = hash2(z, x);
                 let sx = x as f32 + 0.22 + (seed % 55) as f32 * 0.01;
                 let sz = z as f32 + 0.22 + (hash2(x + 17, z + 31) % 55) as f32 * 0.01;
