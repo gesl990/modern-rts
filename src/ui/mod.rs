@@ -17,10 +17,10 @@ use crate::session::{
 use crate::settings::GameSettings;
 
 const BG_DEEP: Color = Color::srgb(0.03, 0.05, 0.08);
-const BG_PANEL: Color = Color::srgba(0.055, 0.09, 0.14, 0.93);
-const BG_CARD: Color = Color::srgba(0.09, 0.14, 0.21, 0.96);
-const BG_ACTIVE: Color = Color::srgba(0.12, 0.30, 0.38, 0.98);
-const BORDER: Color = Color::srgba(0.22, 0.40, 0.54, 0.9);
+const BG_PANEL: Color = Color::srgba(0.065, 0.095, 0.10, 0.94);
+const BG_CARD: Color = Color::srgba(0.10, 0.15, 0.16, 0.96);
+const BG_ACTIVE: Color = Color::srgba(0.12, 0.28, 0.27, 0.98);
+const BORDER: Color = Color::srgba(0.24, 0.37, 0.37, 0.9);
 const CYAN: Color = Color::srgb(0.35, 0.9, 1.0);
 const AMBER: Color = Color::srgb(1.0, 0.72, 0.28);
 const TEXT_MAIN: Color = Color::srgb(0.9, 0.95, 0.98);

@@ -241,6 +241,7 @@ fn build_terrain_mesh(world: &SimWorld) -> Mesh {
     let mut pos = Vec::new();
     let mut col = Vec::new();
     let mut idx = Vec::new();
+    let mut normals = Vec::<[f32; 3]>::new();
     for z in 0..MAP_H as i32 {
         for x in 0..MAP_W as i32 {
             let t = world.grid.get_terrain(x, z);
@@ -257,14 +258,28 @@ fn build_terrain_mesh(world: &SimWorld) -> Mesh {
             push_quad(&mut pos, &mut col, &mut idx, [
                 [xf, y00, zf], [xf, y01, zf + 1.0], [xf + 1.0, y11, zf + 1.0], [xf + 1.0, y10, zf],
             ], terrain_color(world, x, z, t));
+            // Sample the same height field at shared corners so slopes catch light
+            // continuously across cell boundaries.
+            for (cx, cz) in [(x, z), (x, z + 1), (x + 1, z + 1), (x + 1, z)] {
+                let dx = (corner_height(world, cx + 1, cz) - corner_height(world, cx - 1, cz)) * 0.5;
+                let dz = (corner_height(world, cx, cz + 1) - corner_height(world, cx, cz - 1)) * 0.5;
+                normals.push(Vec3::new(-dx, 1.0, -dz).normalize().to_array());
+            }
+            // Interpolate ground tones across the quad; keep roads and water
+            // sharply defined for tactical readability.
+            if matches!(t, Terrain::Plain | Terrain::Grass | Terrain::Rough) {
+                let start = col.len() - 4;
+                for (i, (cx, cz)) in [(x, z), (x, z + 1), (x + 1, z + 1), (x + 1, z)].into_iter().enumerate() {
+                    col[start + i] = terrain_color(world, cx, cz, t);
+                }
+            }
         }
     }
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
     mesh.insert_indices(Indices::U32(idx));
-    mesh.duplicate_vertices();
-    mesh.compute_flat_normals();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh
 }
 
