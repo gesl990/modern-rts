@@ -25,6 +25,7 @@ jobs:
       - name: Collect artifacts from specified runs and upload to Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           RUNS: ${{ inputs.runs }}
           TAG: ${{ inputs.tag }}
         run: |
