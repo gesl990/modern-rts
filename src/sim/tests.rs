@@ -3,7 +3,7 @@ use crate::core::grid::Terrain;
 use crate::core::pathfind::find_path;
 use crate::core::{sub_from_cell, SUB};
 use crate::rules::defs::{BuildingKind, Faction, UnitKind};
-use crate::rules::orders::{Cmd};
+use crate::rules::orders::{Cmd, Order};
 
 use super::{SimEvent, SimWorld};
 
@@ -267,4 +267,62 @@ fn determinism_identical_inputs_produce_identical_hashes() {
             assert_eq!(a.state_hash(), b.state_hash(), "desync at tick {t}");
         }
     }
+}
+
+
+#[test]
+fn ai_commander_does_not_target_enemy_buildings_hidden_by_fog() {
+    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    // Keep the enemy HQ outside every friendly vision source and assemble a full attack wave.
+    let mut attackers = Vec::new();
+    for i in 0..11 {
+        attackers.push(sim.spawn_unit_near(
+            UnitKind::BrigadeMbt,
+            0,
+            15 + (i % 4) as i32,
+            15 + (i / 4) as i32,
+        ));
+    }
+    sim.tick = 20; // deterministic commander decision tick for team 0
+    assert!(!sim.fog.cell_visible(0, 66, 66), "enemy HQ must remain hidden in this scenario");
+
+    sim.run_ai_commander(0);
+
+    for id in attackers {
+        let unit = sim.unit(id).expect("attacking unit must remain alive");
+        assert!(
+            matches!(unit.order, Order::Idle),
+            "AI issued an order against a hidden enemy building (unit {id}: {:?})",
+            unit.order
+        );
+    }
+}
+
+#[test]
+fn direct_fire_cannot_track_buildings_in_explored_but_hidden_cells() {
+    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let enemy_hq = sim.buildings.iter().flatten()
+        .find(|building| building.team == 1)
+        .expect("enemy HQ");
+    let (x, z) = enemy_hq.center_sub();
+    let cx = crate::core::cell_from_sub(x);
+    let cz = crate::core::cell_from_sub(z);
+
+    // Reveal the outpost once, then move vision away: its cell remains explored,
+    // but the building's live state must no longer be targetable.
+    sim.fog.update(0, sim.tick, &[(cx, cz, 1)]);
+    sim.fog.update(0, sim.tick + 1, &[(2, 2, 1)]);
+    assert_eq!(sim.fog.vis_at(0, cx, cz), EXPLORED);
+
+    let weapon = UnitKind::BrigadeMbt.def().weapon;
+    assert!(
+        sim.can_engage_target(0, &weapon, enemy_hq.id).is_none(),
+        "direct fire must not resolve a live building target through stale explored fog"
+    );
+
+    sim.fog.update(0, sim.tick + 2, &[(cx, cz, 1)]);
+    assert!(
+        sim.can_engage_target(0, &weapon, enemy_hq.id).is_some(),
+        "a currently visible building should remain targetable"
+    );
 }

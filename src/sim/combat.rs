@@ -136,7 +136,7 @@ impl SimWorld {
         }
     }
 
-    fn can_engage_target(&self, shooter_team: u8, w: &WeaponDef, target_id: u32) -> Option<(i64, i64, bool)> {
+    pub(super) fn can_engage_target(&self, shooter_team: u8, w: &WeaponDef, target_id: u32) -> Option<(i64, i64, bool)> {
         let team = self.entity_team(target_id)?;
         if team == shooter_team { return None; }
         if let Some(u) = self.unit(target_id) {
@@ -149,7 +149,9 @@ impl SimWorld {
             let (cx, cz) = (b.x as i64 * SUB + b.kind.def().w as i64 * SUB / 2, b.z as i64 * SUB + b.kind.def().h as i64 * SUB / 2);
             let tc = cell_from_sub(cx);
             let tz = cell_from_sub(cz);
-            if self.fog.vis_at(shooter_team as usize, tc, tz) == crate::core::fog::UNSEEN { return None; }
+            // A building is a live target only while currently visible. EXPLORED cells
+            // retain terrain knowledge, not the enemy building's current state/position.
+            if !self.fog.cell_visible(shooter_team as usize, tc, tz) { return None; }
             return Some((cx, cz, false));
         }
         None

@@ -3,6 +3,7 @@
 
 pub mod ai;
 pub mod combat;
+pub mod seats;
 
 use crate::core::fog::{FogOfWar, UNSEEN};
 use crate::core::grid::Grid;

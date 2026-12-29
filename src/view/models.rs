@@ -82,8 +82,11 @@ impl ModelCache {
             materials.add(StandardMaterial {
                 base_color: base,
                 emissive: em,
-                perceptual_roughness: if emissive > 0.1 { 0.3 } else { 0.62 },
-                metallic: if emissive > 0.1 { 0.1 } else { 0.06 },
+                // Painted armor, exposed steel and optics use distinct PBR response.
+                // Keep emissive surfaces smooth; matte field paint remains rough enough
+                // to avoid the plastic toy look under the battlefield key light.
+                perceptual_roughness: if emissive > 0.1 { 0.24 } else { 0.78 },
+                metallic: if emissive > 0.1 { 0.18 } else { 0.22 },
                 ..default()
             })
         }).clone()
@@ -205,16 +208,25 @@ fn swarm_cols() -> ([f32; 3], [f32; 3], [f32; 3]) {
 }
 
 fn tracked_base(hull: [f32; 3], up: [f32; 3], w: f32, len: f32) -> Vec<Part> {
-    vec![
+    let mut parts = vec![
         b(TRACK, [-w * 0.5, 0.16, 0.0], [0.20, 0.30, len]),
         b(TRACK, [ w * 0.5, 0.16, 0.0], [0.20, 0.30, len]),
-        b(WHEEL, [-w * 0.5, 0.18, -len * 0.32], [0.22, 0.18, 0.14]),
-        b(WHEEL, [ w * 0.5, 0.18, -len * 0.32], [0.22, 0.18, 0.14]),
-        b(WHEEL, [-w * 0.5, 0.18,  len * 0.32], [0.22, 0.18, 0.14]),
-        b(WHEEL, [ w * 0.5, 0.18,  len * 0.32], [0.22, 0.18, 0.14]),
         b(hull, [0.0, 0.34, 0.0], [w * 0.88, 0.24, len * 0.92]),
         b(up, [0.0, 0.48, -len * 0.05], [w * 0.74, 0.10, len * 0.72]),
-    ]
+    ];
+    // Individually modeled road wheels, hubs and return rollers create a readable
+    // tracked running gear silhouette at the normal RTS camera distance.
+    for side in [-1.0_f32, 1.0] {
+        for wheel in 0..5 {
+            let z = -len * 0.34 + wheel as f32 * (len * 0.68 / 4.0);
+            parts.push(c(WHEEL, [side * w * 0.50, 0.18, z], [0.23, 0.20, 0.23]).rot_z(std::f32::consts::FRAC_PI_2));
+            parts.push(c(TRACK, [side * w * 0.615, 0.18, z], [0.09, 0.105, 0.09]).rot_z(std::f32::consts::FRAC_PI_2));
+        }
+        for z in [-len * 0.24, 0.0, len * 0.24] {
+            parts.push(c(GUNMETAL, [side * w * 0.50, 0.34, z], [0.12, 0.10, 0.12]).rot_z(std::f32::consts::FRAC_PI_2));
+        }
+    }
+    parts
 }
 
 fn wheeled_base(hull: [f32; 3], up: [f32; 3], axles: usize, w: f32, len: f32) -> Vec<Part> {
@@ -290,13 +302,28 @@ pub fn unit_model(kind: UnitKind, team: u8) -> ModelSpec {
         }
         UnitKind::BrigadeMbt => {
             parts = tracked_base(hull, up, 0.96, 1.18);
-            // ERA reactive armor tiles along both skirts + hull nose slope.
+            // Sloped glacis and modular side armor break up the single-box hull silhouette.
+            parts.push(b([0.27, 0.34, 0.39], [0.0, 0.48, -0.48], [0.82, 0.17, 0.30]).rot_x(-0.34));
+            parts.push(b([0.18, 0.25, 0.30], [0.0, 0.57, 0.43], [0.72, 0.12, 0.20]).rot_x(0.18));
+            // Six road wheels and outer track guards on each side.
             for side in [-1.0_f32, 1.0] {
+                parts.push(b([0.18, 0.20, 0.22], [side * 0.51, 0.23, 0.0], [0.08, 0.25, 0.94]));
+                // Running wheels and hubs are supplied by tracked_base; this outer
+                // guard adds the MBT-specific armored skirt above that assembly.
+                // ERA reactive armor tiles along both skirts.
                 for k in 0..4 {
                     let z = -0.36 + k as f32 * 0.24;
-                    parts.push(b([0.27, 0.30, 0.33], [side * 0.50, 0.36, z], [0.08, 0.22, 0.20]));
+                    parts.push(b([0.27, 0.30, 0.33], [side * 0.55, 0.39, z], [0.08, 0.20, 0.19]).rot_z(side * -0.08));
                 }
+                // Headlamp clusters and tow points at the front corners.
+                parts.push(sph([0.82, 0.86, 0.78], [side * 0.34, 0.48, -0.61], 0.075).em(0.22));
+                parts.push(c(GUNMETAL, [side * 0.39, 0.27, -0.60], [0.06, 0.10, 0.06]));
             }
+            // Rear exhausts and engine access panels.
+            parts.push(b([0.16, 0.18, 0.20], [-0.28, 0.55, 0.49], [0.18, 0.06, 0.16]));
+            parts.push(b([0.16, 0.18, 0.20], [0.28, 0.55, 0.49], [0.18, 0.06, 0.16]));
+            parts.push(b([0.34, 0.39, 0.42], [0.0, 0.61, 0.25], [0.48, 0.035, 0.28]));
+            
             turret_offset = Some(Vec3::new(0.0, 0.56, 0.02));
             turret_parts = vec![
                 b(up, [0.0, 0.11, 0.0], [0.58, 0.22, 0.64]),
@@ -521,7 +548,15 @@ pub fn building_model(kind: BuildingKind, team: u8) -> ModelSpec {
     // Corner team accent trim lights so base silhouettes read team alignment from afar.
     for (sx, sz) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
         parts.push(b(accent, [sx * span * 0.44, 0.17, sz * span * 0.44], [0.12, 0.06, 0.12]).em(1.5));
+        // Reinforced concrete corner piers and inset footing bands.
+        parts.push(b(dark_concrete, [sx * span * 0.39, 0.27, sz * span * 0.39], [0.16, 0.22, 0.16]));
     }
+    // Roof service details: raised ventilation banks and access hatches.
+    for x in [-0.28, 0.0, 0.28] {
+        parts.push(b(GUNMETAL, [x * span, 0.16, span * 0.27], [span * 0.16, 0.10, span * 0.18]));
+        parts.push(b([0.38, 0.42, 0.45], [x * span, 0.22, span * 0.27], [span * 0.12, 0.025, span * 0.14]));
+    }
+    parts.push(b(dark_concrete, [0.0, 0.16, -span * 0.28], [span * 0.22, 0.08, span * 0.18]));
 
     match kind {
         BuildingKind::BrigadeHq => {

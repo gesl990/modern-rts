@@ -67,7 +67,9 @@ class Builder:
         for p in corners:
             rp = rot_point(p, *rot)
             pts.append((rp[0] + center[0], rp[1] + center[1], rp[2] + center[2]))
-        for a, b, c, d in ((0, 1, 2, 3), (4, 6, 5, 4), (4, 5, 1, 0), (3, 2, 6, 7), (1, 5, 6, 2), (4, 7, 3, 0)):
+        # Six distinct quads; the +Z face must not repeat vertex 4.
+        # A repeated index collapses one triangle and leaves the back face missing.
+        for a, b, c, d in ((0, 1, 2, 3), (4, 7, 6, 5), (4, 5, 1, 0), (3, 2, 6, 7), (1, 5, 6, 2), (4, 7, 3, 0)):
             # fix winding for outward faces by computing face center
             quad = (pts[a], pts[b], pts[c], pts[d])
             # outward check using dot(face normal, face center - box center)
@@ -86,10 +88,8 @@ class Builder:
         ring0, ring1 = [], []
         for i in range(seg):
             a = 2 * math.pi * i / seg
-            for ring, r in ((ring0, r0), (ring1, r1)):
-                rp = rot_point((math.cos(a) * r, 0, math.sin(a) * r), *rot)
-                yy = (-h / 2 if ring is ring0 else h / 2)
-                rp = rot_point((math.cos(a) * r, yy, math.sin(a) * r), *rot)
+            for ring, radius, yy in ((ring0, r0, -h / 2), (ring1, r1, h / 2)):
+                rp = rot_point((math.cos(a) * radius, yy, math.sin(a) * radius), *rot)
                 ring.append((rp[0] + center[0], rp[1] + center[1], rp[2] + center[2]))
         top_c = rot_point((0, h / 2, 0), *rot)
         bot_c = rot_point((0, -h / 2, 0), *rot)
@@ -173,7 +173,33 @@ class Builder:
             f.write(js)
             f.write(struct.pack("<II", len(bin_data), 0x004E4942))
             f.write(bin_data)
+        # Fail generation early if a malformed or truncated GLB would otherwise
+        # be committed and only discovered when an artist opens the asset.
+        validate_glb(path)
         return {"name": self.name, "vertices": total_verts, "triangles": sum(len(g[2]) // 3 for g in self.groups.values())}
+
+
+def validate_glb(path: Path):
+    data = path.read_bytes()
+    if len(data) < 20:
+        raise ValueError(f"{path}: GLB is shorter than its header and JSON chunk")
+    magic, version, total_length = struct.unpack_from("<III", data, 0)
+    if magic != 0x46546C67 or version != 2 or total_length != len(data):
+        raise ValueError(f"{path}: invalid GLB header or total length")
+    json_length, json_type = struct.unpack_from("<II", data, 12)
+    if json_type != 0x4E4F534A or 20 + json_length + 8 > len(data):
+        raise ValueError(f"{path}: invalid JSON chunk")
+    document = json.loads(data[20:20 + json_length].decode("utf-8").rstrip(" \\t\\r\\n"))
+    bin_header = 20 + json_length
+    bin_length, bin_type = struct.unpack_from("<II", data, bin_header)
+    if bin_type != 0x004E4942 or bin_header + 8 + bin_length != len(data):
+        raise ValueError(f"{path}: invalid BIN chunk")
+    if not document.get("meshes") or not document["meshes"][0].get("primitives"):
+        raise ValueError(f"{path}: no mesh primitives were exported")
+    for primitive in document["meshes"][0]["primitives"]:
+        if "POSITION" not in primitive.get("attributes", {}) or "indices" not in primitive:
+            raise ValueError(f"{path}: primitive is missing positions or indices")
+    return document
 
 
 def mats_for(team: str):
@@ -184,7 +210,7 @@ def mats_for(team: str):
         {"name": "gunmetal", "color": [0.14, 0.16, 0.19, 1.0], "metal": 0.7, "rough": 0.35},
         {"name": "rubber_track", "color": [0.06, 0.065, 0.07, 1.0], "metal": 0.05, "rough": 0.9},
         {"name": "armor_plate", "color": [0.28, 0.33, 0.39, 1.0], "metal": 0.55, "rough": 0.4},
-        {"name": "sensor_glow", "color": glow + [1.0][:0] + [1.0] if False else [glow[0], glow[1], glow[2], 1.0], "emissive": glow, "metal": 0.2, "rough": 0.2},
+        {"name": "sensor_glow", "color": [glow[0], glow[1], glow[2], 1.0], "emissive": glow, "metal": 0.2, "rough": 0.2},
         {"name": "optic_white", "color": [0.82, 0.88, 0.92, 1.0], "metal": 0.2, "rough": 0.35},
     ]
 
@@ -294,6 +320,53 @@ def build_models():
     for r in (-1.2, -0.6, 0, 0.6, 1.2):
         b.box((r, 4.2, -0.22), (0.06, 1.8, 0.05), rot=(-0.2, 0, 0), mat=4)
     manifest.append(b.write_glb(OUT / "radar_station.glb"))
+
+    # 9. Hardened command headquarters with comms mast and protected entrance.
+    b = Builder("Command_HQ_Brigade", mats_for("b"))
+    b.box((0, 0.18, 0), (5.2, 0.36, 4.8), mat=2)
+    b.box((0, 0.82, 0.1), (4.4, 1.05, 3.8), mat=0)
+    b.box((0, 1.48, -0.15), (3.7, 0.34, 3.1), mat=3)
+    b.box((0, 1.82, -0.15), (2.2, 0.42, 1.8), mat=0)
+    b.box((0, 1.72, 1.98), (1.8, 0.72, 0.10), mat=1)  # armored entrance
+    for x in (-1.45, -0.75, 0.75, 1.45):
+        b.box((x, 1.05, -1.84), (0.34, 0.42, 0.06), mat=5)  # observation glass
+    for x in (-1.5, 1.5):
+        b.box((x, 1.52, 0.2), (0.14, 0.46, 0.14), mat=1)  # roof corner piers
+    b.cyl((0, 2.55, -0.3), 0.055, 0.045, 1.1, mat=1)
+    b.cyl((0, 3.12, -0.3), 0.22, 0.22, 0.06, mat=4)
+    for x in (-1.2, 1.2):
+        b.box((x, 1.55, -0.2), (0.52, 0.18, 0.7), mat=1)  # roof HVAC
+    manifest.append(b.write_glb(OUT / "command_hq_brigade.glb"))
+
+    # 10. Armored vehicle production hall with recessed bay and overhead gantry.
+    b = Builder("Armor_Factory_Brigade", mats_for("b"))
+    b.box((0, 0.16, 0), (7.0, 0.32, 6.0), mat=2)
+    b.box((0, 1.45, 0.15), (6.2, 2.35, 5.2), mat=0)
+    b.box((0, 2.68, 0.15), (6.5, 0.18, 5.45), mat=3)
+    b.box((0, 1.0, 2.78), (3.5, 1.55, 0.12), mat=1)  # hangar opening
+    b.box((0, 1.85, 2.88), (3.65, 0.12, 0.10), mat=4)  # bay warning strip
+    for x in (-2.35, 2.35):
+        b.box((x, 1.4, 2.65), (0.18, 2.1, 0.28), mat=3)
+        b.box((x, 2.65, -2.25), (0.16, 0.35, 0.16), mat=1)
+    b.box((0, 2.95, 0.15), (4.8, 0.12, 0.12), mat=1)  # gantry beam
+    for x in (-1.8, 1.8):
+        b.box((x, 2.55, 0.15), (0.12, 0.82, 0.12), mat=1)
+    for x in (-2.1, -1.4, 1.4, 2.1):
+        b.box((x, 2.35, -1.65), (0.38, 0.20, 0.50), mat=1)  # roof vents
+    manifest.append(b.write_glb(OUT / "armor_factory_brigade.glb"))
+
+    # 11. Twin-module power station with exhaust stacks and protected cable ducts.
+    b = Builder("Energy_Plant_Brigade", mats_for("b"))
+    b.box((0, 0.16, 0), (5.0, 0.32, 4.6), mat=2)
+    b.box((0, 0.78, 0.2), (4.1, 1.0, 3.5), mat=0)
+    for x in (-1.0, 1.0):
+        b.cyl((x, 1.45, -0.2), 0.58, 0.58, 1.25, seg=16, mat=1)
+        b.cyl((x, 2.10, -0.2), 0.48, 0.48, 0.08, seg=16, mat=4)
+        b.cyl((x, 2.42, -0.2), 0.10, 0.08, 0.62, mat=1)
+        b.box((x, 0.78, 1.05), (0.76, 0.38, 0.12), mat=3)
+    b.box((0, 0.55, 1.92), (3.2, 0.18, 0.12), mat=4)
+    b.box((0, 0.38, -1.65), (3.4, 0.16, 0.22), mat=1)
+    manifest.append(b.write_glb(OUT / "energy_plant_brigade.glb"))
 
     (OUT / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     print("Exported", len(manifest), "procedural low-poly GLB models to", OUT)
