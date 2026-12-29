@@ -308,11 +308,8 @@ pub fn unit_model(kind: UnitKind, team: u8) -> ModelSpec {
             // Six road wheels and outer track guards on each side.
             for side in [-1.0_f32, 1.0] {
                 parts.push(b([0.18, 0.20, 0.22], [side * 0.51, 0.23, 0.0], [0.08, 0.25, 0.94]));
-                for wheel in 0..5 {
-                    let z = -0.43 + wheel as f32 * 0.215;
-                    parts.push(c([0.29, 0.31, 0.32], [side * 0.515, 0.20, z], [0.22, 0.18, 0.22]));
-                    parts.push(c([0.12, 0.14, 0.16], [side * 0.63, 0.20, z], [0.075, 0.10, 0.075]));
-                }
+                // Running wheels and hubs are supplied by tracked_base; this outer
+                // guard adds the MBT-specific armored skirt above that assembly.
                 // ERA reactive armor tiles along both skirts.
                 for k in 0..4 {
                     let z = -0.36 + k as f32 * 0.24;
