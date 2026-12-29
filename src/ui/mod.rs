@@ -40,6 +40,7 @@ pub enum MenuPage {
 pub struct MenuState {
     pub page: MenuPage,
     pub faction: Faction,
+    pub opponent_faction: Faction,
     pub map_id: usize,
     pub difficulty: u8,
     pub port_str: String,
@@ -54,6 +55,7 @@ impl Default for MenuState {
         Self {
             page: MenuPage::Home,
             faction: Faction::HeavyBrigade,
+            opponent_faction: Faction::Swarm,
             map_id: 0,
             difficulty: 1,
             port_str: DEFAULT_LAN_PORT.to_string(),
@@ -79,6 +81,7 @@ pub struct HudRoot;
 pub enum UiAction {
     GoPage(MenuPage),
     PickFaction(Faction),
+    PickOpponentFaction(Faction),
     PickMap(usize),
     PickDiff(u8),
     FocusField(u8),
@@ -230,7 +233,7 @@ fn menu_text_field_input(keys: Res<ButtonInput<KeyCode>>, mut ms: ResMut<MenuSta
 }
 
 fn menu_signature(ms: &MenuState, lan: Option<&LanSessionResource>) -> String {
-    let mut s = format!("{:?}|{:?}|{}|{}|{}|{}|{}|{:?}|{}|", ms.page, ms.faction, ms.map_id, ms.difficulty, ms.port_str, ms.ip_str, ms.name_str, ms.focus, ms.note);
+    let mut s = format!("{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{:?}|{}|", ms.page, ms.faction, ms.opponent_faction, ms.map_id, ms.difficulty, ms.port_str, ms.ip_str, ms.name_str, ms.focus, ms.note);
     if let Some(l) = lan {
         let m = &l.0;
         s.push_str(&format!("{:?}|{}|{}|{}|{}|{}|", m.phase, m.status, m.peer_name, m.rooms.len(), m.client_ready, m.my_faction as u8));
@@ -422,6 +425,13 @@ fn page_single(p: &mut ChildSpawnerCommands, ms: &MenuState, icons: &IconBank) {
                 legend.spawn(text("河流 · 道路 · 高地 · 城区", 12.0, TEXT_DIM));
                 legend.spawn(text("地形来自当前地图的模拟网格", 11.0, TEXT_DIM));
             });
+    });
+    p.spawn(bold_text("对手阵营", 17.0, CYAN));
+    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8.0), ..default() }).with_children(|row| {
+        for f in [Faction::HeavyBrigade, Faction::Swarm] {
+            row.spawn(btn_base(UiAction::PickOpponentFaction(f), 164.0, 36.0, ms.opponent_faction == f))
+                .with_child(text(f.name_zh(), 13.0, TEXT_MAIN));
+        }
     });
     p.spawn(bold_text("AI 对手强度", 17.0, CYAN));
     p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8.0), ..default() }).with_children(|row| {
@@ -924,13 +934,14 @@ fn on_ui_action(
             ms.faction = *f;
             if let Some(mut l) = lan { if matches!(l.0.phase, LanPhase::Discovering) { l.0.my_faction = *f; } }
         }
+        UiAction::PickOpponentFaction(f) => { ms.opponent_faction = *f; }
         UiAction::PickMap(id) => { ms.map_id = *id; }
         UiAction::PickDiff(d) => { ms.difficulty = *d; }
         UiAction::FocusField(id) => { ms.focus = if ms.focus == Some(*id) { None } else { Some(*id) }; }
         UiAction::StartSingle => {
             let cfg = crate::sim::MatchConfig {
                 map_id: ms.map_id,
-                factions: [ms.faction, if ms.faction == Faction::HeavyBrigade { Faction::Swarm } else { Faction::HeavyBrigade }],
+                factions: [ms.faction, ms.opponent_faction],
                 ai_enabled: [false, true],
                 difficulty: ms.difficulty,
                 seed: 0x1F_2026_12_29_u64,
