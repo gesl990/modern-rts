@@ -1014,12 +1014,16 @@ impl SimWorld {
             h.write_u32(p.power_gen as u32); h.write_u32(p.power_load as u32);
             h.write_u32(p.brownout as u32); h.write_u32(p.emp_cd); h.write_u32(p.recon_cd);
             h.write_u32(p.defeated as u32);
+            h.write_u32(p.faction as u32); h.write_i64(p.income_e_rem); h.write_i64(p.income_c_rem);
         }
         for slot in &self.units {
             if let Some(u) = slot {
                 h.write_u32(u.id); h.write_u32(u.kind as u32); h.write_u32(u.team as u32);
                 h.write_i64(u.x); h.write_i64(u.z); h.write_u32(u.hp as u32);
                 h.write_u32(u.reload); h.write_u32(u.jam_ticks); h.write_u32(u.emp_ticks); h.write_u32(u.aps);
+                h.write_u32(u.reveal_ticks); h.write_u32(u.aps_cd); h.write_u32(u.stuck_ticks);
+                h.write_u32(u.path_cache.len() as u32);
+                for wp in &u.path_cache { h.write_u32(*wp as u32); }
                 match &u.order {
                     Order::Idle => h.write_u32(1),
                     Order::Hold => h.write_u32(2),
@@ -1038,17 +1042,26 @@ impl SimWorld {
                 h.write_u32(b.id); h.write_u32(b.kind as u32); h.write_u32(b.team as u32);
                 h.write_u32(b.x as u32); h.write_u32(b.z as u32); h.write_u32(b.hp as u32);
                 h.write_u32(b.progress); h.write_u32(b.queue.len() as u32);
-                for q in &b.queue { h.write_u32(q.unit as u32); h.write_u32(q.remaining); }
+                for q in &b.queue { h.write_u32(q.unit as u32); h.write_u32(q.remaining); h.write_u32(q.total); }
+                h.write_u32(b.total_build); h.write_u32(b.reload); h.write_u32(b.emp_ticks);
+                h.write_i64(b.rally_x as i64); h.write_i64(b.rally_z as i64); h.write_u32(b.repairing as u32);
             }
         }
         for l in self.lmrs.iter().flatten() {
-            h.write_u32(l.id); h.write_i64(l.x); h.write_i64(l.z); h.write_u32(l.hp as u32); h.write_u32(l.stage as u32); h.write_u32(l.timer);
+            h.write_u32(l.id); h.write_u32(l.team as u32); h.write_i64(l.x); h.write_i64(l.z);
+            h.write_u32(l.hp as u32); h.write_u32(l.stage as u32); h.write_u32(l.timer);
+            h.write_i64(l.alt as i64); h.write_i64(l.dest_x); h.write_i64(l.dest_z);
+            h.write_u32(l.orbit_step as u32); h.write_u32(l.dive_target); h.write_i64(l.damage as i64); h.write_u32(l.splash_tenths);
         }
         for p in &self.projectiles {
             h.write_u32(p.id); h.write_i64(p.x); h.write_i64(p.z); h.write_u32(p.hp as u32); h.write_u32(p.damage as u32);
+            h.write_u32(p.team as u32); h.write_u32(p.kind as u32); h.write_i64(p.dx); h.write_i64(p.dz);
+            h.write_u32(p.target_unit); h.write_u32(p.speed_sub); h.write_i64(p.splash_sub);
+            h.write_u32(p.flight); h.write_u32(p.total_flight); h.write_u32(p.interceptable as u32);
         }
         for n in &self.nodes {
             h.write_u32(n.owner as u32); h.write_u32(n.cap_progress as u32);
+            h.write_u32(n.is_compute as u32); h.write_i64(n.cap_team as i64);
         }
         h.finish()
     }
@@ -1056,8 +1069,9 @@ impl SimWorld {
     pub fn unit_visible_to(&self, u: &Unit, viewer: u8) -> bool {
         if u.team == viewer { return true; }
         let cx = cell_from_sub(u.x); let cz = cell_from_sub(u.z);
-        let in_fog = self.fog.cell_visible(viewer as usize, cx, cz);
-        if !in_fog && u.reveal_ticks == 0 { return false; }
+        // Firing muzzle-flash (`reveal_ticks`) only defeats stealth inside an already visible cell.
+        // It must never expose a unit through UNSEEN/EXPLORED shroud across the map.
+        if !self.fog.cell_visible(viewer as usize, cx, cz) { return false; }
         let ud = u.kind.def();
         if ud.stealth > 0 && u.reveal_ticks == 0 {
             // Requires an active unjammed detector in range.
@@ -1082,6 +1096,16 @@ impl SimWorld {
             if !detected { return false; }
         }
         true
+    }
+
+    /// Shared visibility predicate for enemy buildings: live state is only visible in currently visible cells.
+    pub fn building_visible_to(&self, b: &Building, viewer: u8) -> bool {
+        if b.hp <= 0 { return false; }
+        if b.team == viewer { return true; }
+        let d = b.kind.def();
+        let cx = cell_from_sub(b.x as i64 * SUB + d.w as i64 * SUB / 2);
+        let cz = cell_from_sub(b.z as i64 * SUB + d.h as i64 * SUB / 2);
+        self.fog.cell_visible(viewer as usize, cx, cz)
     }
 
     pub fn recompute_power_and_fog(&mut self) {

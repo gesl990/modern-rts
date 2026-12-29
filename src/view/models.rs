@@ -263,6 +263,18 @@ fn quad_drone(hull: [f32; 3], accent: [f32; 3], arm: f32) -> (Vec<Part>, Vec<(Ve
     (parts, rotors)
 }
 
+/// Lightweight hover height lookup without allocating the model part tree every frame.
+pub fn unit_hover_y(kind: UnitKind) -> f32 {
+    match kind {
+        UnitKind::BrigadeRecon => 2.35,
+        UnitKind::SwarmRecon => 2.45,
+        UnitKind::SwarmFpv => 1.75,
+        UnitKind::SwarmBomber => 3.15,
+        UnitKind::SwarmJammer => 2.25,
+        _ => 0.04,
+    }
+}
+
 pub fn unit_model(kind: UnitKind, team: u8) -> ModelSpec {
     let team = kind.def().faction as u8; // model belongs to its own faction
     let _ = team;

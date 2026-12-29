@@ -326,3 +326,71 @@ fn direct_fire_cannot_track_buildings_in_explored_but_hidden_cells() {
         "a currently visible building should remain targetable"
     );
 }
+
+#[test]
+fn firing_enemy_in_dark_shroud_is_not_globally_revealed() {
+    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let enemy = sim.spawn_unit(UnitKind::BrigadeIfv, 1, sub_from_cell(55), sub_from_cell(20));
+    sim.recompute_power_and_fog();
+    assert!(!sim.fog.cell_visible(0, 55, 20), "enemy position must start in shroud");
+    if let Some(u) = sim.units[enemy as usize].as_mut() { u.reveal_ticks = 50; }
+    assert!(!sim.unit_visible_to(sim.unit(enemy).unwrap(), 0), "firing flash must not reveal unit through dark shroud");
+
+    // Once a friendly scout brings the cell under direct vision it becomes visible.
+    sim.spawn_unit(UnitKind::BrigadeRecon, 0, sub_from_cell(53), sub_from_cell(20));
+    sim.recompute_power_and_fog();
+    assert!(sim.fog.cell_visible(0, 55, 20), "scout must illuminate target cell");
+    assert!(sim.unit_visible_to(sim.unit(enemy).unwrap(), 0), "visible cell enemy should be targetable/visible");
+
+    // Enemy building in EXPLORED fog is not reported as live-visible.
+    let b = sim.spawn_building(BuildingKind::EnergyPlant, 1, 24, 22, true).unwrap();
+    let bobj = sim.building(b).unwrap().clone();
+    let (bx, bz) = bobj.center_sub();
+    let (bcx, bcz) = (crate::core::cell_from_sub(bx), crate::core::cell_from_sub(bz));
+    sim.fog.update(0, sim.tick, &[(bcx, bcz, 1)]);
+    assert!(sim.building_visible_to(&bobj, 0));
+    sim.fog.update(0, sim.tick + 1, &[(2, 2, 1)]);
+    assert_eq!(sim.fog.vis_at(0, bcx, bcz), EXPLORED);
+    assert!(!sim.building_visible_to(&bobj, 0), "explored-only cell must not expose live building visibility");
+}
+
+#[test]
+fn auto_acquire_does_not_stall_unit_beside_explored_hidden_building() {
+    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    // Place both on the open west bank so no river lies between the move endpoints.
+    let b = sim.spawn_building(BuildingKind::EnergyPlant, 1, 24, 18, true).unwrap();
+    let bobj = sim.building(b).unwrap().clone();
+    let (bx, bz) = bobj.center_sub();
+    let (cx, cz) = (crate::core::cell_from_sub(bx), crate::core::cell_from_sub(bz));
+    sim.fog.update(0, sim.tick, &[(cx, cz, 1)]);
+    sim.fog.update(0, sim.tick + 1, &[(2, 2, 1)]);
+    assert_eq!(sim.fog.vis_at(0, cx, cz), EXPLORED);
+
+    // Howitzer has range 20 and sight 9 -> place 11 cells west so building is in range but NOT in sight.
+    let hx = cx - 11;
+    let how = sim.spawn_unit(UnitKind::BrigadeHowitzer, 0, sub_from_cell(hx), sub_from_cell(cz));
+    sim.recompute_power_and_fog();
+    assert!(!sim.fog.cell_visible(0, cx, cz), "target building center must not be currently visible");
+
+    // Order howitzer to move further west on clear ground, away from the unseen building.
+    let x0 = sim.unit(how).unwrap().x;
+    let cmd = Cmd::Move { units: vec![how], x: hx - 5, z: cz, attack_move: false };
+    let t0 = sim.tick;
+    run_ticks(&mut sim, 40, &[(t0, 0, cmd)]);
+    let x1 = sim.unit(how).unwrap().x;
+    assert!(x1 < x0 - SUB, "howitzer must keep moving west instead of freezing on hidden remembered building ({x1} vs {x0})");
+}
+
+#[test]
+fn state_hash_covers_tank_aps_cooldown_difference() {
+    let mut a = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let mut b = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let tank_a = a.spawn_unit(UnitKind::BrigadeMbt, 0, sub_from_cell(20), sub_from_cell(20));
+    let tank_b = b.spawn_unit(UnitKind::BrigadeMbt, 0, sub_from_cell(20), sub_from_cell(20));
+    a.recompute_power_and_fog();
+    b.recompute_power_and_fog();
+    assert_eq!(tank_a, tank_b, "deterministic spawn IDs match");
+    assert_eq!(a.state_hash(), b.state_hash(), "identical fresh worlds share state_hash");
+    b.units[tank_b as usize].as_mut().unwrap().aps_cd = 17;
+    assert_ne!(a.state_hash(), b.state_hash(), "aps_cd difference must change state_hash");
+}

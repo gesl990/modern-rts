@@ -147,11 +147,9 @@ impl SimWorld {
         if let Some(b) = self.building(target_id) {
             if b.hp <= 0 || w.vs_ground == false { return None; }
             let (cx, cz) = (b.x as i64 * SUB + b.kind.def().w as i64 * SUB / 2, b.z as i64 * SUB + b.kind.def().h as i64 * SUB / 2);
-            let tc = cell_from_sub(cx);
-            let tz = cell_from_sub(cz);
             // A building is a live target only while currently visible. EXPLORED cells
             // retain terrain knowledge, not the enemy building's current state/position.
-            if !self.fog.cell_visible(shooter_team as usize, tc, tz) { return None; }
+            if !self.building_visible_to(b, shooter_team) { return None; }
             return Some((cx, cz, false));
         }
         None
@@ -367,9 +365,7 @@ impl SimWorld {
         for b in self.buildings.iter().flatten() {
             if b.team == u.team || b.hp <= 0 || !w.vs_ground { continue; }
             let d = b.kind.def();
-            let cx = b.x as i64 * SUB + d.w as i64 * SUB / 2;
-            let cz = b.z as i64 * SUB + d.h as i64 * SUB / 2;
-            if self.fog.vis_at(u.team as usize, cell_from_sub(cx), cell_from_sub(cz)) == crate::core::fog::UNSEEN { continue; }
+            if !self.building_visible_to(b, u.team) { continue; }
             let d2 = super::dist_sq_to_rect(u.x, u.z, b.x as i64 * SUB, b.z as i64 * SUB, d.w, d.h);
             if d2 <= max2 && best.map_or(true, |(bd, _)| d2 < bd) {
                 best = Some((d2, b.id));
