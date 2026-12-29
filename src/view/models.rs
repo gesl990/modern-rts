@@ -541,6 +541,15 @@ pub fn building_model(kind: BuildingKind, team: u8) -> ModelSpec {
         b(concrete, [0.0, 0.06, 0.0], [span, 0.12, span]),
         b(dark_concrete, [0.0, 0.13, 0.0], [span * 0.92, 0.04, span * 0.92]),
     ];
+    // Paved access apron, edge markings and service panels give each building
+    // a consistent architectural scale without changing its footprint.
+    parts.push(b(dark_concrete, [0.0, 0.145, -span * 0.40], [span * 0.56, 0.025, span * 0.18]));
+    for side in [-1.0, 1.0] {
+        for slot in [-0.24, 0.0, 0.24] {
+            parts.push(b([0.42, 0.45, 0.45], [side * span * 0.46, 0.19, slot * span], [span * 0.035, 0.07, span * 0.15]));
+        }
+        parts.push(b([0.68, 0.60, 0.36], [side * span * 0.27, 0.17, -span * 0.40], [span * 0.035, 0.025, span * 0.15]));
+    }
     let mut turret_parts = Vec::new();
     let mut turret_offset = None;
     let mut rotors = Vec::new();

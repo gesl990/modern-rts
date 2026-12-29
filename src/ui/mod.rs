@@ -144,9 +144,26 @@ impl Plugin for GameUiPlugin {
             .add_systems(OnEnter(AppPhase::Menu), enter_menu_ui)
             .add_systems(OnExit(AppPhase::Menu), cleanup_menu_despawn)
             .add_systems(OnExit(AppPhase::Match), exit_hud_ui)
+            .add_systems(Update, button_hover_feedback)
             .add_systems(Update, (menu_lan_pump, menu_text_field_input, menu_rebuild_driver, watch_lan_auto_start).chain().run_if(in_state(AppPhase::Menu)))
             .add_systems(OnEnter(AppPhase::Match), enter_hud_ui)
             .add_systems(Update, (update_hud_texts, update_hud_cards, update_queue_chips, update_sel_icon, minimap_click, hud_shortcut_buttons_guard).chain().run_if(in_state(AppPhase::Match)));
+    }
+}
+
+// Preserve the selected state when the pointer leaves a menu button.
+// HUD cards have their own affordability and selection feedback.
+fn button_hover_feedback(
+    mut buttons: Query<(&Hovered, &BackgroundColor, &mut BorderColor), (Changed<Hovered>, Without<CardKey>)>,
+) {
+    for (hovered, background, mut border) in &mut buttons {
+        *border = BorderColor::all(if hovered.0 {
+            CYAN
+        } else if background.0 == BG_ACTIVE {
+            CYAN
+        } else {
+            BORDER
+        });
     }
 }
 
@@ -368,19 +385,19 @@ fn page_single(p: &mut ChildSpawnerCommands, ms: &MenuState, icons: &IconBank) {
         }
     });
     p.spawn(bold_text("作战地图（72×72 网格 · 双层占用 · 三桥跨河）", 17.0, CYAN));
-    let maps = [
-        (0usize, "北岭走廊", "河道居中三座桥，侧翼高地迂回"),
-        (1usize, "高地隘口", "山脊错落封锁中路，桥头争夺激烈"),
-        (2usize, "中央枢纽", "高地逼近河道，巷战废墟环绕"),
-    ];
-    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8.0), ..default() }).with_children(|row| {
-        for (id, name, desc) in maps {
-            row.spawn(btn_base(UiAction::PickMap(id), 164.0, 62.0, ms.map_id == id)).with_children(|c| {
-                c.spawn(bold_text(name, 15.0, TEXT_MAIN));
-                c.spawn(text(desc, 11.0, TEXT_DIM)).insert(Node { max_width: px(148.0), ..default() });
-            });
+    let maps = &crate::core::grid::MAP_CATALOG;
+    p.spawn(Node {
+        flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap,
+        column_gap: px(8.0), row_gap: px(6.0), ..default()
+    }).with_children(|row| {
+        for &(id, name, _) in maps {
+            row.spawn(btn_base(UiAction::PickMap(id), 164.0, 36.0, ms.map_id == id))
+                .with_child(bold_text(name, 14.0, TEXT_MAIN));
         }
     });
+    if let Some((_, _, desc)) = maps.iter().find(|(id, _, _)| *id == ms.map_id) {
+        p.spawn(text(*desc, 12.0, TEXT_DIM));
+    }
     // Preview the actual simulation terrain instead of a decorative map image.
     let grid = crate::core::grid::Grid::new(ms.map_id);
     p.spawn(Node {
@@ -497,6 +514,16 @@ fn page_lan(p: &mut ChildSpawnerCommands, ms: &MenuState, lan: Option<&LanSessio
     }
     let _ = icons;
     p.spawn(text("提示：两台设备接入同一局域网，一台点「创建主机」，另一台点「搜索并加入」或输入主机 IP 加入。同一台电脑也可开两个窗口测试。", 12.0, TEXT_DIM)).insert(Node { max_width: px(510.0), ..default() });
+    p.spawn(bold_text("房主地图", 14.0, CYAN));
+    p.spawn(Node {
+        flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap,
+        column_gap: px(6.0), row_gap: px(4.0), ..default()
+    }).with_children(|row| {
+        for &(id, name, _) in &crate::core::grid::MAP_CATALOG {
+            row.spawn(btn_base(UiAction::PickMap(id), 120.0, 30.0, ms.map_id == id))
+                .with_child(text(name, 12.0, TEXT_MAIN));
+        }
+    });
     p.spawn(bold_text("我方联机阵营", 14.0, TEXT_MAIN));
     p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8.0), ..default() }).with_children(|row| {
         for f in [Faction::HeavyBrigade, Faction::Swarm] {
@@ -633,29 +660,29 @@ fn enter_hud_ui(
 
         // Bottom selection & command bar
         root.spawn(Node {
-            position_type: PositionType::Absolute, left: px(layout::LEFT_W), bottom: px(8.0),
-            width: px(620.0), height: px(layout::BOTTOM_H - 16.0), flex_direction: FlexDirection::Row,
+            position_type: PositionType::Absolute, left: px(layout::LEFT_W), right: px(layout::RIGHT_W), bottom: px(8.0),
+            height: px(layout::BOTTOM_H - 16.0), flex_direction: FlexDirection::Row,
             padding: UiRect::all(px(10.0)), border: UiRect::all(px(1.0)), column_gap: px(12.0), align_items: AlignItems::Center, ..default()
         }).insert(BackgroundColor(BG_PANEL)).insert(BorderColor::all(BORDER)).with_children(|bottom| {
             bottom.spawn(Node {
-                width: px(96.0), height: px(88.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center,
+                width: px(52.0), height: px(52.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center,
                 border: UiRect::all(px(1.0)), ..default()
             }).insert(BackgroundColor(BG_CARD)).insert(BorderColor::all(BORDER)).with_children(|box_i| {
-                box_i.spawn((SelIconImg, ImageNode::new(ib.get("logo")), Node { width: px(72.0), height: px(72.0), ..default() }));
+                box_i.spawn((SelIconImg, ImageNode::new(ib.get("logo")), Node { width: px(40.0), height: px(40.0), ..default() }));
             });
-            bottom.spawn(Node { width: px(250.0), flex_direction: FlexDirection::Column, row_gap: px(3.0), ..default() }).with_children(|info| {
+            bottom.spawn(Node { width: px(120.0), flex_direction: FlexDirection::Column, row_gap: px(3.0), ..default() }).with_children(|info| {
                 info.spawn(bold_text("未选中单位", 14.5, TEXT_MAIN)).insert(HudSlot::SelTitle);
                 info.spawn(text("", 12.0, TEXT_DIM)).insert(HudSlot::SelStats);
                 info.spawn(text("", 11.5, AMBER)).insert(HudSlot::SelState);
             });
-            bottom.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: px(6.0), row_gap: px(6.0), width: px(232.0), ..default() }).with_children(|cmds| {
-                cmds.spawn(btn_base(UiAction::OrderAttackMove, 112.0, 32.0, false)).with_child(text("攻击移动(A)", 12.0, TEXT_MAIN));
-                cmds.spawn(btn_base(UiAction::OrderStop, 112.0, 32.0, false)).with_child(text("停止(S)", 12.0, TEXT_MAIN));
-                cmds.spawn(btn_base(UiAction::OrderHold, 112.0, 32.0, false)).with_child(text("驻守(H)", 12.0, TEXT_MAIN));
-                cmds.spawn(btn_base(UiAction::OrderDeploy, 112.0, 32.0, false)).with_child(text("展开基地车(D)", 11.5, AMBER));
-                cmds.spawn(btn_base(UiAction::OrderRepair, 72.0, 28.0, false)).with_child(text("维修", 11.5, TEXT_MAIN));
-                cmds.spawn(btn_base(UiAction::OrderSell, 72.0, 28.0, false)).with_child(text("出售", 11.5, RED_WARN));
-                cmds.spawn(btn_base(UiAction::SelectAllArmy, 72.0, 28.0, false)).with_child(text("全选兵", 11.5, CYAN));
+            bottom.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: px(3.0), row_gap: px(3.0), width: px(240.0), ..default() }).with_children(|cmds| {
+                cmds.spawn(btn_base(UiAction::OrderAttackMove, 76.0, 27.0, false)).with_child(text("攻移(A)", 12.0, TEXT_MAIN));
+                cmds.spawn(btn_base(UiAction::OrderStop, 76.0, 27.0, false)).with_child(text("停止(S)", 12.0, TEXT_MAIN));
+                cmds.spawn(btn_base(UiAction::OrderHold, 76.0, 27.0, false)).with_child(text("驻守(H)", 12.0, TEXT_MAIN));
+                cmds.spawn(btn_base(UiAction::OrderDeploy, 76.0, 27.0, false)).with_child(text("展开(D)", 11.5, AMBER));
+                cmds.spawn(btn_base(UiAction::OrderRepair, 76.0, 27.0, false)).with_child(text("维修", 11.5, TEXT_MAIN));
+                cmds.spawn(btn_base(UiAction::OrderSell, 76.0, 27.0, false)).with_child(text("出售", 11.5, RED_WARN));
+                cmds.spawn(btn_base(UiAction::SelectAllArmy, 76.0, 27.0, false)).with_child(text("全选兵", 11.5, CYAN));
             });
         });
 

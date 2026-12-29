@@ -34,6 +34,16 @@ impl Terrain {
     }
 }
 
+/// Map identifiers are stable in saved matches and LAN messages.
+pub const MAP_CATALOG: [(usize, &str, &str); 6] = [
+    (0, "北岭走廊", "河道贯穿战区，侧翼山地分布"),
+    (1, "高地隘口", "山脊靠近两岸，通道较窄"),
+    (2, "中央枢纽", "城区节点分布在河流两侧"),
+    (3, "松林河湾", "分散高地与林地环绕河谷"),
+    (4, "赤岩台地", "岩质高地分布在外侧边缘"),
+    (5, "南岸工区", "沿岸城区与支路连接主干道"),
+];
+
 pub fn river_center_x(y: usize) -> i32 {
     let wave = ((y * 7 + 5) % 23) as i32 - 11;
     36 + wave / 6
@@ -66,7 +76,9 @@ impl Grid {
         };
         for y in 0..MAP_H {
             for x in 0..MAP_W {
-                let h = ((x * 73856093) ^ (y * 19349663) ^ (map_id * 83492791)) as u32;
+                let h = (x as u32).wrapping_mul(73_856_093)
+                    ^ (y as u32).wrapping_mul(19_349_663)
+                    ^ (map_id as u32).wrapping_mul(83_492_791);
                 let t = match h % 16 {
                     0..=5 => Terrain::Grass,
                     6..=12 => Terrain::Plain,
@@ -88,10 +100,14 @@ impl Grid {
             }
         }
         // Highland ridges (impassable to ground, flyable for air) placed away from lanes.
-        let ridges: &[(i32, i32, i32, i32)] = match map_id % 3 {
+        let ridges: &[(i32, i32, i32, i32)] = match map_id {
             0 => &[(22, 7, 27, 11), (45, 60, 50, 64), (8, 30, 12, 35), (59, 37, 63, 42)],
             1 => &[(18, 12, 23, 17), (49, 54, 54, 59), (14, 48, 18, 52), (53, 20, 57, 24)],
-            _ => &[(24, 24, 28, 29), (43, 42, 47, 47), (13, 21, 17, 26), (54, 45, 58, 50)],
+            2 => &[(24, 24, 28, 29), (43, 42, 47, 47), (13, 21, 17, 26), (54, 45, 58, 50)],
+            3 => &[(5, 20, 10, 27), (19, 43, 24, 47), (48, 12, 53, 16), (62, 44, 66, 50)],
+            4 => &[(4, 36, 10, 44), (20, 53, 25, 58), (47, 6, 54, 11), (62, 25, 67, 33)],
+            5 => &[(17, 5, 22, 9), (8, 45, 12, 50), (48, 58, 53, 63), (60, 12, 64, 17)],
+            _ => &[(22, 7, 27, 11), (45, 60, 50, 64), (8, 30, 12, 35), (59, 37, 63, 42)],
         };
         for &(x0, y0, x1, y1) in ridges {
             for y in y0..=y1 {
@@ -105,7 +121,12 @@ impl Grid {
             }
         }
         // Urban ruins clusters (passable, cover flavor).
-        let urbans: &[(i32, i32)] = &[(18, 21), (53, 49), (18, 50), (53, 21)];
+        let urbans: &[(i32, i32)] = match map_id {
+            3 => &[(14, 18), (56, 53)],
+            4 => &[(25, 18), (45, 52), (12, 56)],
+            5 => &[(25, 18), (27, 25), (44, 46), (49, 51), (55, 39), (19, 39)],
+            _ => &[(18, 21), (53, 49), (18, 50), (53, 21)],
+        };
         for &(ux, uy) in urbans {
             for dy in -2..=2 {
                 for dx in -2..=2 {
@@ -123,6 +144,13 @@ impl Grid {
         for i in 0..40i32 {
             g.paint_road(10 + i, 12 + i * 23 / 39);
             g.paint_road(61 - i, 59 - i * 23 / 39);
+        }
+        // Secondary roads follow the terrain and preserve impassable cells.
+        if map_id == 5 {
+            for i in 0..20 {
+                g.paint_road(17 + i, 23 + i / 5);
+                g.paint_road(42 + i, 47 - i / 5);
+            }
         }
         // Clear spawn plateaus (10,11), (11,10), (60,60), (61,60) etc.
         for (sx, sy) in [(11, 11), (60, 60)] {
@@ -206,5 +234,25 @@ impl Grid {
             }
         }
         None
+    }
+}
+
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    #[test]
+    fn catalog_maps_have_unique_terrain_and_clear_spawns() {
+        let mut previous: Vec<Vec<u8>> = Vec::new();
+        for (expected, &(id, _, _)) in MAP_CATALOG.iter().enumerate() {
+            assert_eq!(id, expected);
+            let grid = Grid::new(id);
+            assert!(grid.get_terrain(11, 11).ground_passable());
+            assert!(grid.get_terrain(60, 60).ground_passable());
+            assert!(!previous.contains(&grid.terrain));
+            assert_eq!(grid.terrain, Grid::new(id).terrain);
+            previous.push(grid.terrain);
+        }
     }
 }

@@ -204,11 +204,13 @@ fn terrain_color(world: &SimWorld, x: i32, z: i32, t: Terrain) -> [f32; 4] {
     let srgb = match t {
         Terrain::Plain | Terrain::Grass => {
             let k = (n1 * 0.65 + n2 * 0.35).clamp(0.0, 1.0);
-            [
-                0.24 + k * 0.22,
-                0.42 + k * 0.05,
-                0.22 + (1.0 - k) * 0.09,
-            ]
+            // Distinct regional palettes share the same continuous noise field.
+            match world.grid.map_id {
+                3 => [0.19 + k * 0.13, 0.34 + k * 0.10, 0.21 + k * 0.05],
+                4 => [0.43 + k * 0.20, 0.31 + k * 0.10, 0.21 + k * 0.06],
+                5 => [0.32 + k * 0.12, 0.37 + k * 0.07, 0.29 + k * 0.05],
+                _ => [0.24 + k * 0.22, 0.42 + k * 0.05, 0.22 + (1.0 - k) * 0.09],
+            }
         }
         Terrain::Road => [0.25, 0.26, 0.27],
         Terrain::Rough => [0.46, 0.40, 0.29],
@@ -520,6 +522,12 @@ fn setup_match_scene(
     // Water surface quads & bridge decks & static props built with ModelCache shared parts.
     let mut cache = ModelCache::default();
     let mut static_parts: Vec<Part> = Vec::new();
+    let tree_spacing = match world.grid.map_id {
+        3 => 7,
+        4 => 35,
+        5 => 24,
+        _ => 13,
+    };
 
     for z in 0..MAP_H as i32 {
         for x in 0..MAP_W as i32 {
@@ -550,7 +558,7 @@ fn setup_match_scene(
             // the main bases and central maneuver corridor.
             let near_lane = (x >= 28 && x <= 44) || (z >= 32 && z <= 40);
             let seed = hash2(x, z);
-            if (t == Terrain::Grass || t == Terrain::Plain) && seed % 13 == 0 && !near_lane {
+            if (t == Terrain::Grass || t == Terrain::Plain) && seed % tree_spacing == 0 && !near_lane {
                 let sx = x as f32 + 0.3 + (seed % 40) as f32 * 0.01;
                 let sz = z as f32 + 0.3 + (hash2(z, x) % 40) as f32 * 0.01;
                 let d0 = (sx - 11.0).hypot(sz - 11.0);
@@ -603,13 +611,13 @@ fn setup_match_scene(
                 let yaw = (seed % 100) as f32 * 0.0628;
                 static_parts.push(Part {
                     shape: Shape::Sphere, color: rock, emissive: 0.0,
-                    pos: Vec3::new(sx, 0.16, sz), rot: Vec3::new(0.08, yaw, 0.12),
+                    pos: Vec3::new(sx, cell_ground_height(world, x, z) + 0.16, sz), rot: Vec3::new(0.08, yaw, 0.12),
                     scale: Vec3::new(0.34 + (seed % 20) as f32 * 0.012, 0.22, 0.28 + (seed % 17) as f32 * 0.014),
                 });
                 if seed % 3 == 0 {
                     static_parts.push(Part {
                         shape: Shape::Sphere, color: [rock[0] * 0.82, rock[1] * 0.82, rock[2] * 0.82], emissive: 0.0,
-                        pos: Vec3::new(sx + 0.18, 0.11, sz + 0.13), rot: Vec3::new(0.0, yaw + 0.4, 0.0),
+                        pos: Vec3::new(sx + 0.18, cell_ground_height(world, x, z) + 0.11, sz + 0.13), rot: Vec3::new(0.0, yaw + 0.4, 0.0),
                         scale: Vec3::new(0.19, 0.14, 0.16),
                     });
                 }
@@ -636,8 +644,14 @@ fn setup_match_scene(
     commands.entity(props_root).insert(MatchSceneObject);
 
     // Translucent water sheet over river cells (separate semi-transparent surface plane segments).
+    let water_tint = match world.grid.map_id {
+        3 => Color::srgba(0.12, 0.39, 0.36, 0.72),
+        4 => Color::srgba(0.21, 0.36, 0.42, 0.72),
+        5 => Color::srgba(0.19, 0.36, 0.43, 0.72),
+        _ => Color::srgba(0.12, 0.42, 0.66, 0.72),
+    };
     let water_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(0.12, 0.42, 0.66, 0.72),
+        base_color: water_tint,
         alpha_mode: AlphaMode::Blend,
         perceptual_roughness: 0.12,
         metallic: 0.35,
