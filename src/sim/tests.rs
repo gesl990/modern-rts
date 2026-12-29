@@ -297,3 +297,32 @@ fn ai_commander_does_not_target_enemy_buildings_hidden_by_fog() {
         );
     }
 }
+
+#[test]
+fn direct_fire_cannot_track_buildings_in_explored_but_hidden_cells() {
+    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let enemy_hq = sim.buildings.iter().flatten()
+        .find(|building| building.team == 1)
+        .expect("enemy HQ");
+    let (x, z) = enemy_hq.center_sub();
+    let cx = crate::core::cell_from_sub(x);
+    let cz = crate::core::cell_from_sub(z);
+
+    // Reveal the outpost once, then move vision away: its cell remains explored,
+    // but the building's live state must no longer be targetable.
+    sim.fog.update(0, sim.tick, &[(cx, cz, 1)]);
+    sim.fog.update(0, sim.tick + 1, &[(2, 2, 1)]);
+    assert_eq!(sim.fog.vis_at(0, cx, cz), EXPLORED);
+
+    let weapon = UnitKind::BrigadeMbt.def().weapon;
+    assert!(
+        sim.can_engage_target(0, &weapon, enemy_hq.id).is_none(),
+        "direct fire must not resolve a live building target through stale explored fog"
+    );
+
+    sim.fog.update(0, sim.tick + 2, &[(cx, cz, 1)]);
+    assert!(
+        sim.can_engage_target(0, &weapon, enemy_hq.id).is_some(),
+        "a currently visible building should remain targetable"
+    );
+}
