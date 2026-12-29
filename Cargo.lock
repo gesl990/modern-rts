@@ -3691,6 +3691,7 @@ version = "0.3.0"
 dependencies = [
  "bevy",
  "fixed",
+ "parley",
  "serde",
  "serde_json",
 ]
