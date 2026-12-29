@@ -1,0 +1,48 @@
+name: Publish Artifacts to Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: 'Comma-separated GitHub Actions run IDs to collect artifacts from'
+        required: true
+        type: string
+      tag:
+        description: 'Release tag to upload packages to'
+        required: true
+        default: 'v0.3.0'
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Collect artifacts from specified runs and upload to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNS: ${{ inputs.runs }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p pkgs stage
+          for R in $(echo "$RUNS" | tr ',' ' '); do
+            NAMES=$(gh api "repos/${{ github.repository }}/actions/runs/$R/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | .name')
+            for N in $NAMES; do
+              echo "Downloading artifact $N from run $R..."
+              mkdir -p "pkgs/$R-$N"
+              gh run download "$R" -n "$N" -D "pkgs/$R-$N" || echo "Warning: could not download $N from $R"
+            done
+          done
+          find pkgs -type f \( -name '*.zip' -o -name '*.tar.gz' -o -name '*.apk' \) -exec cp {} stage/ \;
+          ls -lh stage/
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --target main --title "$TAG — 铁原前线：钢铁与算法" --prerelease
+          shopt -s nullglob
+          FILES=(stage/*.zip stage/*.tar.gz stage/*.apk)
+          if [ ${#FILES[@]} -gt 0 ]; then
+            gh release upload "$TAG" "${FILES[@]}" --clobber
+          fi
