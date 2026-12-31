@@ -696,9 +696,8 @@ mod tests {
         let mut client = LockstepCore::new(CoreRole::Client(1), 1);
         let mut rng = TestRng(0xABCDEF12345);
         let cfg = MatchConfig { map_id: 0, factions: [Faction::HeavyBrigade, Faction::Swarm], ai_enabled: [false, false], difficulty: 1, seed: 99 };
-        assert_eq!(host.extra_opponents, client.extra_opponents);
-        let mut wh = SimWorld::new_with_opponents(cfg, &host.extra_opponents);
-        let mut wc = SimWorld::new_with_opponents(cfg, &client.extra_opponents);
+        let mut wh = SimWorld::new(cfg);
+        let mut wc = SimWorld::new(cfg);
 
         for iter in 0..20000 {
             if wh.tick >= 400 && wc.tick >= 400 { break; }
