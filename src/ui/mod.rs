@@ -111,6 +111,10 @@ pub enum UiAction {
     LanJoin,
     LanJoinRoom(usize),
     LanStartMatch,
+    LanAddAi,
+    LanRemoveAi(usize),
+    LanToggleAiFaction(usize),
+    LanCycleAiDifficulty(usize),
     LanDisconnect,
     BackToMenu,
     SetHudTab(HudTab),
@@ -290,7 +294,7 @@ fn menu_signature(ms: &MenuState, lan: Option<&LanSessionResource>) -> String {
     s.push_str(&format!("{:?}|{}|{}|", ms.extra_opponents, ms.commander_seat, ms.commander_revision));
     if let Some(l) = lan {
         let m = &l.0;
-        s.push_str(&format!("{:?}|{}|{}|{}|{}|{}|", m.phase, m.status, m.peer_name, m.rooms.len(), m.client_ready, m.my_faction as u8));
+        s.push_str(&format!("{:?}|{}|{}|{}|{}|{}|{:?}|", m.phase, m.status, m.peer_name, m.rooms.len(), m.client_ready, m.my_faction as u8, m.extra_opponents));
         for r in &m.rooms { s.push_str(&format!("{};", r.addr)); }
     }
     s
@@ -646,6 +650,21 @@ fn page_lan(p: &mut ChildSpawnerCommands, ms: &MenuState, lan: Option<&LanSessio
             p.spawn(text(format!("当前状态：{:?} · {}", m.phase, m.status), 13.0, TEXT_MAIN)).insert(Node { max_width: px(510.0), ..default() });
             p.spawn(text(format!("我方阵营：{}  本地地址：{}  对方玩家：{}", m.my_faction.name_zh(), m.local_addr, if m.peer_name.is_empty() { "尚未加入".into() } else { m.peer_name.clone() }), 13.0, CYAN));
             if m.phase == LanPhase::HostingLobby {
+                for (i, opponent) in m.extra_opponents.iter().enumerate() {
+                    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(5.0), ..default() }).with_children(|row| {
+                        row.spawn(text(format!("人机 {}", i + 1), 13.0, TEXT_MAIN));
+                        row.spawn(btn_base(UiAction::LanToggleAiFaction(i), 150.0, 30.0, false))
+                            .with_child(text(opponent.faction.name_zh(), 12.0, CYAN));
+                        row.spawn(btn_base(UiAction::LanCycleAiDifficulty(i), 70.0, 30.0, false))
+                            .with_child(text(["简单", "标准", "困难"][opponent.difficulty.min(2) as usize], 12.0, TEXT_MAIN));
+                        row.spawn(btn_base(UiAction::LanRemoveAi(i), 60.0, 30.0, false))
+                            .with_child(text("移除", 12.0, TEXT_DIM));
+                    });
+                }
+                if m.extra_opponents.len() < MAX_SEATS - 2 {
+                    p.spawn(btn_base(UiAction::LanAddAi, 180.0, 32.0, false))
+                        .with_child(text("添加本地人机", 13.0, CYAN));
+                }
                 if m.peer_addr.is_some() {
                     p.spawn(btn_base(UiAction::LanStartMatch, 240.0, 44.0, true)).with_child(bold_text("对手已就绪 · 开始对局", 16.0, TEXT_MAIN));
                 } else {
@@ -653,6 +672,7 @@ fn page_lan(p: &mut ChildSpawnerCommands, ms: &MenuState, lan: Option<&LanSessio
                 }
             }
             if m.phase == LanPhase::ClientLobby {
+                p.spawn(text(format!("已配置 {} 个额外本地人机", m.extra_opponents.len()), 13.0, CYAN));
                 p.spawn(text(if m.client_ready { "已成功接入房主房间，等待房主点击开始对局…" } else { "正在握手同步…" }, 14.0, GREEN_OK));
             }
             if m.phase == LanPhase::Discovering && !m.rooms.is_empty() {
@@ -1237,6 +1257,35 @@ fn on_ui_action(
                 }
             }
         }
+        UiAction::LanAddAi => {
+            if let Some(mut l) = lan {
+                if l.0.phase == LanPhase::HostingLobby && l.0.extra_opponents.len() < MAX_SEATS - 2 {
+                    let faction = if l.0.extra_opponents.len() % 2 == 0 { Faction::HeavyBrigade } else { Faction::Swarm };
+                    l.0.extra_opponents.push(LocalOpponent { faction, difficulty: ms.difficulty });
+                }
+            }
+        }
+        UiAction::LanRemoveAi(i) => {
+            if let Some(mut l) = lan {
+                if l.0.phase == LanPhase::HostingLobby && *i < l.0.extra_opponents.len() { l.0.extra_opponents.remove(*i); }
+            }
+        }
+        UiAction::LanToggleAiFaction(i) => {
+            if let Some(mut l) = lan {
+                if l.0.phase == LanPhase::HostingLobby {
+                    if let Some(o) = l.0.extra_opponents.get_mut(*i) {
+                        o.faction = if o.faction == Faction::HeavyBrigade { Faction::Swarm } else { Faction::HeavyBrigade };
+                    }
+                }
+            }
+        }
+        UiAction::LanCycleAiDifficulty(i) => {
+            if let Some(mut l) = lan {
+                if l.0.phase == LanPhase::HostingLobby {
+                    if let Some(o) = l.0.extra_opponents.get_mut(*i) { o.difficulty = (o.difficulty + 1) % 3; }
+                }
+            }
+        }
         UiAction::LanStartMatch => {
             if let Some(mut l) = lan { l.0.map_id = ms.map_id; if let Err(e) = l.0.start_match() { ms.note = e; } }
         }
@@ -1343,7 +1392,7 @@ fn watch_lan_auto_start(
         let local_team = lan.0.local_slot();
         let pm = PendingMatch {
             config: cfg,
-            extra_opponents: Vec::new(),
+            extra_opponents: lan.0.extra_opponents.clone(),
             local_team,
             mode: MatchMode::Lan,
             demo: None,

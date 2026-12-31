@@ -259,11 +259,7 @@ pub fn issue_group_move(pending: &mut PendingCmds, unit_ids: &[u32], x: i32, z: 
 /// Setup initial world on entering Match phase, including optional automated demo scenarios.
 pub fn create_world_for_match(pm: &PendingMatch, _settings: &GameSettings) -> (SimWorld, CameraRig) {
     let cfg = pm.config;
-    let mut world = if pm.mode == MatchMode::SinglePlayer {
-        SimWorld::new_with_opponents(cfg, &pm.extra_opponents)
-    } else {
-        SimWorld::new(cfg)
-    };
+    let mut world = SimWorld::new_with_opponents(cfg, &pm.extra_opponents);
     set_viewer_team(pm.local_team);
     let mut rig = CameraRig::default();
     let (sx, sz) = player_spawn_cells(cfg.map_id)[pm.local_team as usize];

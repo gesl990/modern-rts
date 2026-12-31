@@ -2,7 +2,7 @@ name: Visual Source Check
 
 on:
   push:
-    branches: [ 'feature/visual-foundation', 'feature/local-multi-ai', 'feature/ai-commanders' ]
+    branches: [ 'feature/visual-foundation', 'feature/local-multi-ai', 'feature/ai-commanders', 'feature/lan-ai-seats' ]
   workflow_dispatch:
 
 jobs:
@@ -27,3 +27,6 @@ jobs:
       - name: Run model commander tests
         if: github.ref == 'refs/heads/feature/ai-commanders'
         run: cargo test --locked --lib commanders::tests
+      - name: Run LAN seat synchronization test
+        if: github.ref == 'refs/heads/feature/lan-ai-seats'
+        run: cargo test --locked --lib real_udp_sockets_handshake_and_exchange_frames
