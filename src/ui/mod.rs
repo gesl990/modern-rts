@@ -972,6 +972,9 @@ fn enter_hud_ui(
                             .with_child(text(label, 14.0, TEXT_MAIN));
                     }
                 });
+                card.spawn(text("快捷操作", 15.0, CYAN));
+                card.spawn(text("1–9 编队 · Ctrl + 数字保存编队 · 双击数字聚焦\nA 移动进攻 · S 停止 · H 守位 · D 展开基地车\nQ / E 旋转视角 · P 打开菜单", 13.0, TEXT_DIM))
+                    .insert(Node { max_width: px(400.0), ..default() });
                 card.spawn(btn_base(UiAction::QuickSave, 230.0, 38.0, false))
                     .with_child(text("保存快速存档", 14.0, CYAN));
                 card.spawn(btn_base(UiAction::TogglePause, 230.0, 42.0, true))
@@ -1232,6 +1235,7 @@ fn minimap_click(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     controls: Res<MatchControls>,
     sim: Res<GameSim>,
+    selection: Res<LocalSelection>,
     mut rig: ResMut<CameraRig>,
     mut pending: ResMut<crate::session::PendingCmds>,
 ) {
@@ -1248,7 +1252,8 @@ fn minimap_click(
         let gz = my / 148.0 * 72.0;
         rig.target = Vec3::new(gx.clamp(2.0, 70.0), 0.0, gz.clamp(2.0, 70.0));
     } else if mouse.just_pressed(MouseButton::Right) {
-        let own: Vec<u32> = sim.world.units.iter().flatten().filter(|u| u.team == sim.local_team && u.hp > 0).map(|u| u.id).collect();
+        let own: Vec<u32> = selection.0.iter().copied().filter(|&id|
+            sim.world.unit(id).is_some_and(|u| u.team == sim.local_team && u.hp > 0)).collect();
         if !own.is_empty() {
             crate::session::issue_group_move(&mut pending, &own, (mx / 148.0 * 72.0) as i32, (my / 148.0 * 72.0) as i32, false);
         }

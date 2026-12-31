@@ -45,6 +45,11 @@ pub struct DragBox {
     pub active: bool,
 }
 
+#[derive(Resource, Default)]
+struct GroupTapTracker {
+    last: Option<(usize, f64)>,
+}
+
 #[derive(Component)]
 pub struct DragBoxUi;
 
@@ -53,6 +58,7 @@ pub struct InputPlugin;
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<HoverCell>()
+            .init_resource::<GroupTapTracker>()
             .init_resource::<DragBox>()
             .add_systems(Startup, setup_drag_box_ui)
             .add_systems(Update, (keyboard_camera_and_shortcuts, pointer_and_touch_input, update_drag_box_visual)
@@ -184,6 +190,7 @@ fn keyboard_camera_and_shortcuts(
     mut pending: ResMut<PendingCmds>,
     mut local_sel: ResMut<LocalSelection>,
     mut groups: ResMut<ControlGroups>,
+    mut group_taps: ResMut<GroupTapTracker>,
     mut build: ResMut<BuildPlacement>,
     mut aim: ResMut<SupportAim>,
     mut mode: ResMut<OrderMode>,
@@ -223,11 +230,28 @@ fn keyboard_camera_and_shortcuts(
         if keys.just_pressed(*k) {
             if keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight) {
                 groups.groups[i] = local_sel.0.clone();
+                group_taps.last = None;
             } else {
                 let alive: Vec<u32> = groups.groups[i].iter().copied().filter(|&id| {
                     sim.world.unit(id).map_or(false, |u| u.team == sim.local_team)
                         || sim.world.building(id).map_or(false, |b| b.team == sim.local_team)
                 }).collect();
+                let now = time.elapsed_secs_f64();
+                let focus = group_taps.last.is_some_and(|(slot, t)| slot == i && now - t < 0.35);
+                if focus {
+                    let mut sum = Vec3::ZERO;
+                    let mut count = 0.0;
+                    for &id in &alive {
+                        if let Some((x, z)) = sim.world.entity_center(id) {
+                            sum += Vec3::new(x as f32 / crate::core::SUB as f32, 0.0, z as f32 / crate::core::SUB as f32);
+                            count += 1.0;
+                        }
+                    }
+                    if count > 0.0 { rig.target = sum / count; }
+                    group_taps.last = None;
+                } else {
+                    group_taps.last = Some((i, now));
+                }
                 local_sel.0 = alive;
             }
         }
