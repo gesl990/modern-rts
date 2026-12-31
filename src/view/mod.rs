@@ -230,6 +230,20 @@ fn terrain_color(world: &SimWorld, x: i32, z: i32, t: Terrain) -> [f32; 4] {
     [c.red, c.green, c.blue, 1.0]
 }
 
+fn corner_terrain_color(world: &SimWorld, x: i32, z: i32, fallback: [f32; 4]) -> [f32; 4] {
+    let mut sum = [0.0; 4];
+    let mut count = 0.0;
+    for (cx, cz) in [(x-1,z-1), (x,z-1), (x-1,z), (x,z)] {
+        if !world.grid.in_bounds(cx, cz) { continue; }
+        let t = world.grid.get_terrain(cx, cz);
+        if !matches!(t, Terrain::Plain | Terrain::Grass | Terrain::Rough | Terrain::Ridge) { continue; }
+        let color = terrain_color(world, cx, cz, t);
+        for i in 0..4 { sum[i] += color[i]; }
+        count += 1.0;
+    }
+    if count == 0.0 { fallback } else { sum.map(|v| v / count) }
+}
+
 pub fn cell_ground_height(world: &SimWorld, cx: i32, cz: i32) -> f32 {
     if compound_perimeter(world.grid.map_id, cx, cz) && world.grid.get_terrain(cx, cz) == Terrain::Ridge {
         return 0.0;
@@ -299,9 +313,16 @@ fn build_terrain_mesh(world: &SimWorld) -> Mesh {
             let y01 = corner_height(world, x, z + 1);
             let _ = y;
             // Triangle order chosen for +Y normal (CCW looking down from +Y).
+            let color = terrain_color(world, x, z, t);
             push_quad(&mut pos, &mut col, &mut idx, [
                 [xf, y00, zf], [xf, y01, zf + 1.0], [xf + 1.0, y11, zf + 1.0], [xf + 1.0, y10, zf],
-            ], terrain_color(world, x, z, t));
+            ], color);
+            if matches!(t, Terrain::Plain | Terrain::Grass | Terrain::Rough | Terrain::Ridge) {
+                let n = col.len() - 4;
+                for (i, (cx, cz)) in [(x,z), (x,z+1), (x+1,z+1), (x+1,z)].into_iter().enumerate() {
+                    col[n+i] = corner_terrain_color(world, cx, cz, color);
+                }
+            }
             for [vx, _, vz] in [
                 [xf, y00, zf], [xf, y01, zf + 1.0],
                 [xf + 1.0, y11, zf + 1.0], [xf + 1.0, y10, zf],
@@ -618,7 +639,10 @@ fn setup_match_scene(
             // the main bases and central maneuver corridor.
             let near_lane = (x >= 28 && x <= 44) || (z >= 32 && z <= 40);
             let seed = hash2(x, z);
-            if (t == Terrain::Grass || t == Terrain::Plain) && seed % tree_spacing == 0 && !near_lane {
+            let woodland = world.grid.map_id == 0
+                || t == Terrain::Grass
+                || smooth_noise(x as f32 * 0.09 + 3.0, z as f32 * 0.09) > 0.68;
+            if (t == Terrain::Grass || t == Terrain::Plain) && woodland && seed % tree_spacing == 0 && !near_lane {
                 let sx = x as f32 + 0.3 + (seed % 40) as f32 * 0.01;
                 let sz = z as f32 + 0.3 + (hash2(z, x) % 40) as f32 * 0.01;
                 let d0 = (sx - 11.0).hypot(sz - 11.0);

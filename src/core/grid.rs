@@ -55,6 +55,61 @@ pub fn is_bridge_row(y: usize) -> bool {
     (14..=16).contains(&y) || (35..=37).contains(&y) || (56..=58).contains(&y)
 }
 
+// Map-specific river courses keep the crossing geography legible while
+// retaining deterministic integer coordinates on every platform.
+fn map_river_x(map_id: usize, z: usize) -> i32 {
+    let z = z as i32;
+    let triangle = |period: i32| {
+        let phase = z.rem_euclid(period);
+        phase.min(period - phase) - period / 4
+    };
+    match map_id {
+        0 => river_center_x(z as usize),
+        1 => 34 + triangle(48) / 3,
+        2 => 36 + triangle(68) / 5,
+        3 => 36 + triangle(36) / 2,
+        4 => 30 + z / 6 + triangle(40) / 5,
+        5 => 37 + triangle(60) / 8,
+        6 => 40 + triangle(44) / 4,
+        7 => 32 + triangle(52) / 3,
+        _ => river_center_x(z as usize),
+    }
+}
+
+fn map_bridge_row(map_id: usize, z: usize) -> bool {
+    let rows: &[usize] = match map_id {
+        0 => return is_bridge_row(z),
+        1 => &[12, 35, 56],
+        2 => &[18, 35, 49, 61],
+        3 => &[10, 34, 55],
+        4 => &[15, 36, 60],
+        5 => &[13, 28, 36, 54],
+        6 => &[17, 36, 57],
+        7 => &[11, 35, 53],
+        _ => return is_bridge_row(z),
+    };
+    rows.iter().any(|&start| z >= start && z < start + 3)
+}
+
+fn terrain_hash(x: i32, z: i32, map: usize) -> i32 {
+    let mut v = (x as u32).wrapping_mul(0x45d9f3b)
+        ^ (z as u32).wrapping_mul(0x119de1f3)
+        ^ (map as u32).wrapping_mul(0x27d4eb2d);
+    v ^= v >> 16;
+    v = v.wrapping_mul(0x7feb352d);
+    v ^= v >> 15;
+    (v & 255) as i32
+}
+
+// Bilinear value noise produces contiguous soil and vegetation regions.
+fn terrain_noise(x: i32, z: i32, scale: i32, map: usize) -> i32 {
+    let (ix, iz) = (x.div_euclid(scale), z.div_euclid(scale));
+    let (fx, fz) = (x.rem_euclid(scale), z.rem_euclid(scale));
+    let mix = |a: i32, b: i32, t: i32| (a * (scale - t) + b * t) / scale;
+    mix(mix(terrain_hash(ix, iz, map), terrain_hash(ix + 1, iz, map), fx),
+        mix(terrain_hash(ix, iz + 1, map), terrain_hash(ix + 1, iz + 1, map), fx), fz)
+}
+
 /// Fixed perimeter cells for industrial compounds. Roads crossing them remain open.
 pub fn compound_perimeter(map_id: usize, x: i32, z: i32) -> bool {
     let (x0, z0, x1, z1) = match map_id {
@@ -92,22 +147,40 @@ impl Grid {
                 let h = (x as u32).wrapping_mul(73_856_093)
                     ^ (y as u32).wrapping_mul(19_349_663)
                     ^ (map_id as u32).wrapping_mul(83_492_791);
-                let t = match h % 16 {
-                    0..=5 => Terrain::Grass,
-                    6..=12 => Terrain::Plain,
-                    _ => Terrain::Rough,
+                let t = if map_id == 0 {
+                    match h % 16 {
+                        0..=5 => Terrain::Grass,
+                        6..=12 => Terrain::Plain,
+                        _ => Terrain::Rough,
+                    }
+                } else {
+                    let region = (terrain_noise(x as i32, y as i32, 15, map_id) * 3
+                        + terrain_noise(x as i32, y as i32, 5, map_id + 9)) / 4;
+                    let (grass, rough) = match map_id {
+                        1 => (86, 165), 2 => (92, 185), 3 => (145, 195),
+                        4 => (58, 145), 5 => (75, 180), 6 => (120, 180),
+                        _ => (112, 188),
+                    };
+                    if region < grass { Terrain::Grass }
+                    else if region > rough { Terrain::Rough }
+                    else { Terrain::Plain }
                 };
                 g.set_terrain(x as i32, y as i32, t);
             }
         }
         // Meandering north-south river (4 cells wide) with 3 concrete bridges.
         for y in 0..MAP_H {
-            let rc = river_center_x(y);
-            for dx in -2..=1 {
+            let rc = map_river_x(map_id, y);
+            let half_width = match map_id {
+                2 | 7 => 3,
+                3 | 6 => if y % 24 < 9 { 3 } else { 2 },
+                _ => 2,
+            };
+            for dx in -half_width..half_width {
                 g.set_terrain(rc + dx, y as i32, Terrain::Water);
             }
-            if is_bridge_row(y) {
-                for dx in -3..=2 {
+            if map_bridge_row(map_id, y) {
+                for dx in -half_width - 1..=half_width {
                     g.set_terrain(rc + dx, y as i32, Terrain::Bridge);
                 }
             }
@@ -130,6 +203,15 @@ impl Grid {
                     // Keep roads and bridge approaches clear.
                     if (x >= 30 && x <= 42) || (y >= 34 && y <= 38) {
                         continue;
+                    }
+                    if map_id != 0 {
+                        let rx = 2 * x - x0 - x1;
+                        let rz = 2 * y - y0 - y1;
+                        let w = x1 - x0 + 2;
+                        let h = y1 - y0 + 2;
+                        let edge = rx * rx * h * h + rz * rz * w * w;
+                        if edge > w * w * h * h * (85 + terrain_hash(x, y, map_id) % 25) / 100
+                            || matches!(g.get_terrain(x, y), Terrain::Water | Terrain::Bridge) { continue; }
                     }
                     g.set_terrain(x, y, Terrain::Ridge);
                 }
@@ -167,16 +249,39 @@ impl Grid {
                         let coast = 65.0 - 16.0 * (1.0 - ((z as f32 - 13.0) / 17.0).abs()).max(0.0);
                         x as f32 > coast
                     };
-                    if water && (x - river_center_x(z as usize)).abs() > 6 {
+                    if water && (x - map_river_x(map_id, z as usize)).abs() > 7 {
                         g.set_terrain(x, z, Terrain::Water);
                     }
                 }
             }
         }
         // Diagonal main roads linking spawns to the central bridge.
-        for i in 0..40i32 {
-            g.paint_road(10 + i, 12 + i * 23 / 39);
-            g.paint_road(61 - i, 59 - i * 23 / 39);
+        if map_id == 0 {
+            for i in 0..40i32 {
+                g.paint_road(10 + i, 12 + i * 23 / 39);
+                g.paint_road(61 - i, 59 - i * 23 / 39);
+            }
+        } else {
+            // Connect both starting areas to the actual central crossing.
+            let bridge_x = map_river_x(map_id, 37);
+            let bend = match map_id { 1 => -5, 3 => 7, 4 => -6, 5 => 3, _ => 0 };
+            for i in 0..=48i32 {
+                let x0 = 11 + (bridge_x - 11) * i / 48;
+                let z0 = 11 + 26 * i / 48 + bend * i * (48 - i) / 576;
+                let x1 = 60 + (bridge_x - 60) * i / 48;
+                let z1 = 60 + (37 - 60) * i / 48 - bend * i * (48 - i) / 576;
+                g.paint_road(x0, z0);
+                g.paint_road(x1, z1);
+            }
+            // A riverside service road links the secondary crossings.
+            for z in 8..64i32 {
+                let rx = map_river_x(map_id, z as usize);
+                g.paint_road(rx - 6, z);
+                g.paint_road(rx + 5, z);
+                if map_bridge_row(map_id, z as usize) {
+                    for x in rx - 6..=rx + 5 { g.paint_road(x, z); }
+                }
+            }
         }
         // Secondary roads follow the terrain and preserve impassable cells.
         if map_id == 5 {
@@ -211,7 +316,8 @@ impl Grid {
     fn paint_road(&mut self, x: i32, y: i32) {
         for dy in 0..2 {
             for dx in 0..2 {
-                if self.in_bounds(x + dx, y + dy) && self.get_terrain(x + dx, y + dy).ground_passable() {
+                if self.in_bounds(x + dx, y + dy) && self.get_terrain(x + dx, y + dy).ground_passable()
+                    && (self.map_id == 0 || self.get_terrain(x + dx, y + dy) != Terrain::Bridge) {
                     self.set_terrain(x + dx, y + dy, Terrain::Road);
                 }
             }
@@ -284,6 +390,28 @@ impl Grid {
 #[cfg(test)]
 mod catalog_tests {
     use super::*;
+
+    #[test]
+    fn catalog_main_bases_have_ground_routes() {
+        use std::collections::VecDeque;
+        for id in 0..MAP_CATALOG.len() {
+            let grid = Grid::new(id);
+            let offset = (id % 3) as i32;
+            let start = (11 + offset, 11);
+            let goal = (60 - offset, 60);
+            let mut seen = vec![false; MAP_W * MAP_H];
+            let mut queue = VecDeque::from([start]);
+            seen[grid.idx(start.0, start.1)] = true;
+            while let Some((x, z)) = queue.pop_front() {
+                for (nx, nz) in [(x-1,z), (x+1,z), (x,z-1), (x,z+1)] {
+                    if !grid.ground_passable(nx, nz) { continue; }
+                    let i = grid.idx(nx, nz);
+                    if !seen[i] { seen[i] = true; queue.push_back((nx, nz)); }
+                }
+            }
+            assert!(seen[grid.idx(goal.0, goal.1)], "map {id} has no ground route");
+        }
+    }
 
     #[test]
     fn catalog_maps_have_unique_terrain_and_clear_spawns() {
