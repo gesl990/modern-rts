@@ -993,7 +993,7 @@ fn enter_hud_ui(
             BackgroundColor(Color::srgba(0.02, 0.05, 0.07, 0.78)),
             Pickable::IGNORE,
             NoticePanel,
-        )).with_child(text("", 14.0, AMBER).insert(NoticeText));
+        )).with_children(|panel| { panel.spawn(text("", 14.0, AMBER)).insert(NoticeText); });
 
         // Game over overlay
         root.spawn((

@@ -24,7 +24,7 @@ pub enum Cmd {
 }
 
 /// Per-unit behavior state machine. Waypoints are packed `(x << 8) | z` cell indices.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Order {
     Idle,
     Hold,
