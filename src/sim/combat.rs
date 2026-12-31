@@ -548,7 +548,7 @@ impl SimWorld {
             self.interceptor_fire_one(team, ux, uz, true, i, w);
         }
         // Fixed air-defense buildings (laser batteries offline in brownout or EMP; CIWS keeps running).
-        let brownout_flags = [self.players[0].brownout, self.players[1].brownout];
+        let brownout_flags: Vec<bool> = self.players.iter().map(|p| p.brownout).collect();
         for i in 0..self.buildings.len() {
             let Some(b_ref) = self.building(i as u32) else { continue };
             let w = b_ref.kind.def().weapon;

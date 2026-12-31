@@ -12,6 +12,7 @@ use crate::rules::defs::{hq_for_faction, BuildingKind, Faction, UnitKind};
 use crate::rules::orders::Cmd;
 use crate::settings::GameSettings;
 use crate::sim::{player_spawn_cells, MatchConfig, SimEvent, SimWorld};
+use crate::sim::seats::LocalOpponent;
 
 pub const TICKS_PER_SEC: f32 = 20.0;
 pub const STEP_DT: f32 = 1.0 / TICKS_PER_SEC;
@@ -38,6 +39,7 @@ pub enum SelectionMode {
 #[derive(Resource, Clone)]
 pub struct PendingMatch {
     pub config: MatchConfig,
+    pub extra_opponents: Vec<LocalOpponent>,
     pub local_team: u8,
     pub mode: MatchMode,
     pub demo: Option<String>,
@@ -54,6 +56,7 @@ impl Default for PendingMatch {
                 difficulty: 1,
                 seed: 20261229,
             },
+            extra_opponents: Vec::new(),
             local_team: 0,
             mode: MatchMode::SinglePlayer,
             demo: None,
@@ -168,7 +171,7 @@ fn sim_step_system(
             let mut guard = 0;
             while sim.accum >= STEP_DT && guard < 6 {
                 guard += 1;
-                let mut inputs = [Vec::new(), Vec::new()];
+                let mut inputs = vec![Vec::new(); sim.world.players.len()];
                 inputs[sim.local_team as usize] = std::mem::take(&mut sim.carry_cmds);
                 sim.world.step(&inputs);
                 let evs = sim.world.drain_events();
@@ -246,13 +249,13 @@ pub fn issue_group_move(pending: &mut PendingCmds, unit_ids: &[u32], x: i32, z: 
 }
 
 /// Setup initial world on entering Match phase, including optional automated demo scenarios.
-pub fn create_world_for_match(pm: &PendingMatch, settings: &GameSettings) -> (SimWorld, CameraRig) {
-    let mut cfg = pm.config;
-    if pm.mode == MatchMode::SinglePlayer {
-        cfg.map_id = pm.config.map_id;
-        cfg.difficulty = settings.difficulty;
-    }
-    let mut world = SimWorld::new(cfg);
+pub fn create_world_for_match(pm: &PendingMatch, _settings: &GameSettings) -> (SimWorld, CameraRig) {
+    let cfg = pm.config;
+    let mut world = if pm.mode == MatchMode::SinglePlayer {
+        SimWorld::new_with_opponents(cfg, &pm.extra_opponents)
+    } else {
+        SimWorld::new(cfg)
+    };
     set_viewer_team(pm.local_team);
     let mut rig = CameraRig::default();
     let (sx, sz) = player_spawn_cells(cfg.map_id)[pm.local_team as usize];

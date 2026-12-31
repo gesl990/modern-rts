@@ -6,11 +6,12 @@ use crate::core::{cell_from_sub, dist_sq, range_sq, sub_from_cell};
 use crate::rules::defs::{is_mcv, BuildingKind, Faction, UnitKind, WeaponKind};
 use crate::rules::orders::{Order, Cmd};
 
-use super::{player_spawn_cells, SimWorld};
+use super::SimWorld;
 
 impl SimWorld {
     pub(crate) fn run_ai_commander(&mut self, team: usize) {
-        let interval = match self.config.difficulty {
+        let difficulty = self.ai_difficulties[team].unwrap_or(1);
+        let interval = match difficulty {
             0 => 30,
             2 => 14,
             _ => 20,
@@ -18,7 +19,7 @@ impl SimWorld {
         if (self.tick + team as u32 * 11) % interval != 0 { return; }
         let t = team as u8;
         let faction = self.players[team].faction;
-        let diff = self.config.difficulty;
+        let diff = difficulty;
 
         // 1. Base building plan (counts include under-construction so we never double-place).
         let e_plant = if faction == Faction::HeavyBrigade { BuildingKind::EnergyPlant } else { BuildingKind::FusionCell };
@@ -95,10 +96,11 @@ impl SimWorld {
 
         // 3. Tactical commands every second.
         if self.tick % 20 != 0 { return; }
-        let (my_spawn, enemy_spawn) = {
-            let s = player_spawn_cells(self.config.map_id);
-            (s[team], s[1 - team])
-        };
+        let my_spawn = self.spawn_positions[team];
+        let enemy_spawn = self.spawn_positions.iter().enumerate()
+            .filter(|(i, _)| *i != team && !self.players[*i].defeated)
+            .min_by_key(|(_, (x, z))| (x - my_spawn.0).pow(2) + (z - my_spawn.1).pow(2))
+            .map(|(_, p)| *p).unwrap_or(my_spawn);
         let hq_pos = self.buildings.iter().flatten()
             .find(|b| b.team == t && matches!(b.kind, BuildingKind::BrigadeHq | BuildingKind::SwarmHive))
             .map(|b| b.center_sub())
@@ -142,7 +144,7 @@ impl SimWorld {
 
         // Send idle spare MCV to expand away from base.
         for mid in idle_mcv {
-            let dir = if team == 0 { 10 } else { -10 };
+            let dir = if my_spawn.0 < 36 { 10 } else { -10 };
             self.apply_cmd(t, &Cmd::Move { units: vec![mid], x: (my_spawn.0 + dir).clamp(4, 67), z: (my_spawn.1 + 6).clamp(4, 67), attack_move: false });
         }
 
@@ -172,8 +174,10 @@ impl SimWorld {
         // Keep recon drones forward of enemy positions (feeds BVR kill chain & spots stealth).
         for rid in idle_recon {
             let side = ((rid % 3) as i32 - 1) * 6;
-            let rx = (enemy_spawn.0 + side - if team == 0 { 5 } else { -5 }).clamp(3, 68);
-            let rz = (enemy_spawn.1 - if team == 0 { 6 } else { -6 }).clamp(3, 68);
+            let dx = (enemy_spawn.0 - my_spawn.0).signum();
+            let dz = (enemy_spawn.1 - my_spawn.1).signum();
+            let rx = (enemy_spawn.0 + side - dx * 5).clamp(3, 68);
+            let rz = (enemy_spawn.1 - dz * 6).clamp(3, 68);
             self.apply_cmd(t, &Cmd::Move { units: vec![rid], x: rx, z: rz, attack_move: false });
         }
 

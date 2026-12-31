@@ -15,6 +15,7 @@ use crate::session::{
     OrderMode, PendingMatch, SelectionMode, SupportAim,
 };
 use crate::settings::GameSettings;
+use crate::sim::seats::{LocalOpponent, MAX_SEATS};
 
 const BG_DEEP: Color = Color::srgb(0.03, 0.05, 0.08);
 const BG_PANEL: Color = Color::srgba(0.065, 0.095, 0.10, 0.94);
@@ -32,6 +33,7 @@ const GREEN_OK: Color = Color::srgb(0.36, 0.95, 0.62);
 pub enum MenuPage {
     Home,
     Single,
+    Opponents,
     Lan,
     Help,
 }
@@ -41,6 +43,7 @@ pub struct MenuState {
     pub page: MenuPage,
     pub faction: Faction,
     pub opponent_faction: Faction,
+    pub extra_opponents: Vec<LocalOpponent>,
     pub map_id: usize,
     pub difficulty: u8,
     pub port_str: String,
@@ -56,6 +59,7 @@ impl Default for MenuState {
             page: MenuPage::Home,
             faction: Faction::HeavyBrigade,
             opponent_faction: Faction::Swarm,
+            extra_opponents: Vec::new(),
             map_id: 0,
             difficulty: 1,
             port_str: DEFAULT_LAN_PORT.to_string(),
@@ -84,6 +88,10 @@ pub enum UiAction {
     PickOpponentFaction(Faction),
     PickMap(usize),
     PickDiff(u8),
+    AddOpponent,
+    RemoveOpponent(usize),
+    ToggleOpponentFaction(usize),
+    CycleOpponentDifficulty(usize),
     FocusField(u8),
     StartSingle,
     LanHost,
@@ -267,6 +275,7 @@ fn menu_text_field_input(keys: Res<ButtonInput<KeyCode>>, mut ms: ResMut<MenuSta
 
 fn menu_signature(ms: &MenuState, lan: Option<&LanSessionResource>) -> String {
     let mut s = format!("{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{:?}|{}|", ms.page, ms.faction, ms.opponent_faction, ms.map_id, ms.difficulty, ms.port_str, ms.ip_str, ms.name_str, ms.focus, ms.note);
+    s.push_str(&format!("{:?}|", ms.extra_opponents));
     if let Some(l) = lan {
         let m = &l.0;
         s.push_str(&format!("{:?}|{}|{}|{}|{}|{}|", m.phase, m.status, m.peer_name, m.rooms.len(), m.client_ready, m.my_faction as u8));
@@ -331,6 +340,7 @@ fn build_menu_ui(p: &mut ChildSpawnerCommands, ms: &MenuState, lan: Option<&LanS
         match ms.page {
             MenuPage::Home => page_home(panel, icons),
             MenuPage::Single => page_single(panel, ms, icons),
+            MenuPage::Opponents => page_opponents(panel, ms),
             MenuPage::Lan => page_lan(panel, ms, lan, icons),
             MenuPage::Help => page_help(panel),
         }
@@ -482,11 +492,41 @@ fn page_single(p: &mut ChildSpawnerCommands, ms: &MenuState, icons: &IconBank) {
             row.spawn(btn_base(UiAction::PickDiff(d), 164.0, 40.0, ms.difficulty == d)).with_child(text(label, 13.0, TEXT_MAIN));
         }
     });
+    p.spawn(btn_base(UiAction::GoPage(MenuPage::Opponents), 260.0, 38.0, false))
+        .with_child(text(format!("配置额外人机 · 当前 {} 席", 2 + ms.extra_opponents.len()), 14.0, CYAN));
     p.spawn(text("阵营与地图选择将在开始后生效。", 12.0, TEXT_DIM));
     p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(10.0), margin: UiRect::top(px(4.0)), ..default() }).with_children(|row| {
         row.spawn(btn_base(UiAction::StartSingle, 250.0, 46.0, true)).with_child(bold_text("开始遭遇战部署", 18.0, TEXT_MAIN));
         row.spawn(text("单局目标：摧毁敌方总部主基地。AI 会在模拟内自主运营与发展。", 12.0, TEXT_DIM)).insert(Node { width: px(236.0), ..default() });
     });
+}
+
+fn page_opponents(p: &mut ChildSpawnerCommands, ms: &MenuState) {
+    p.spawn(bold_text("单机人机席位", 20.0, CYAN));
+    p.spawn(text("每个席位独立对抗。首个人机的阵营与难度在遭遇战页面设置。", 14.0, TEXT_DIM))
+        .insert(Node { max_width: px(480.0), ..default() });
+    p.spawn(bold_text(format!("当前 {} / {} 席", 2 + ms.extra_opponents.len(), MAX_SEATS), 16.0, TEXT_MAIN));
+    for (i, opponent) in ms.extra_opponents.iter().enumerate() {
+        p.spawn(Node {
+            flex_direction: FlexDirection::Row, align_items: AlignItems::Center,
+            column_gap: px(5.0), padding: UiRect::all(px(6.0)), ..default()
+        }).insert(BackgroundColor(BG_CARD)).with_children(|row| {
+            row.spawn(text(format!("人机 {}", i + 2), 13.0, TEXT_MAIN));
+            row.spawn(btn_base(UiAction::ToggleOpponentFaction(i), 150.0, 36.0, false))
+                .with_child(text(opponent.faction.name_zh(), 12.0, TEXT_MAIN));
+            let label = ["简单", "标准", "困难"][opponent.difficulty.min(2) as usize];
+            row.spawn(btn_base(UiAction::CycleOpponentDifficulty(i), 72.0, 36.0, false))
+                .with_child(text(label, 12.0, CYAN));
+            row.spawn(btn_base(UiAction::RemoveOpponent(i), 60.0, 36.0, false))
+                .with_child(text("移除", 12.0, TEXT_DIM));
+        });
+    }
+    if ms.extra_opponents.len() < MAX_SEATS - 2 {
+        p.spawn(btn_base(UiAction::AddOpponent, 190.0, 40.0, false))
+            .with_child(text("添加人机", 15.0, CYAN));
+    }
+    p.spawn(btn_base(UiAction::GoPage(MenuPage::Single), 190.0, 40.0, true))
+        .with_child(text("返回遭遇战配置", 15.0, TEXT_MAIN));
 }
 
 fn text_input_box(p: &mut ChildSpawnerCommands, field_id: u8, label: &str, val: &str, focused: bool, w: f32) {
@@ -1015,6 +1055,22 @@ fn on_ui_action(
         UiAction::PickOpponentFaction(f) => { ms.opponent_faction = *f; }
         UiAction::PickMap(id) => { ms.map_id = *id; }
         UiAction::PickDiff(d) => { ms.difficulty = *d; }
+        UiAction::AddOpponent => {
+            if ms.extra_opponents.len() < MAX_SEATS - 2 {
+                let faction = if ms.extra_opponents.len() % 2 == 0 { ms.faction } else { ms.opponent_faction };
+                let difficulty = ms.difficulty;
+                ms.extra_opponents.push(LocalOpponent { faction, difficulty });
+            }
+        }
+        UiAction::RemoveOpponent(i) => { if *i < ms.extra_opponents.len() { ms.extra_opponents.remove(*i); } }
+        UiAction::ToggleOpponentFaction(i) => {
+            if let Some(o) = ms.extra_opponents.get_mut(*i) {
+                o.faction = if o.faction == Faction::HeavyBrigade { Faction::Swarm } else { Faction::HeavyBrigade };
+            }
+        }
+        UiAction::CycleOpponentDifficulty(i) => {
+            if let Some(o) = ms.extra_opponents.get_mut(*i) { o.difficulty = (o.difficulty + 1) % 3; }
+        }
         UiAction::FocusField(id) => { ms.focus = if ms.focus == Some(*id) { None } else { Some(*id) }; }
         UiAction::StartSingle => {
             let cfg = crate::sim::MatchConfig {
@@ -1024,7 +1080,7 @@ fn on_ui_action(
                 difficulty: ms.difficulty,
                 seed: 0x1F_2026_12_29_u64,
             };
-            start_single_match(&mut commands, cfg, ms.map_id, 0, 0, &settings, &mut next_phase);
+            start_single_match(&mut commands, cfg, ms.extra_opponents.clone(), &settings, &mut next_phase);
         }
         UiAction::LanHost => {
             let mut l = match LanManager::start_host(ms.port(), ms.name_str.clone(), 0, ms.faction) {
@@ -1115,14 +1171,13 @@ fn on_ui_action(
 fn start_single_match(
     commands: &mut Commands,
     cfg: crate::sim::MatchConfig,
-    _map_id: usize,
-    _a: u8,
-    _b: u8,
+    extra_opponents: Vec<LocalOpponent>,
     settings: &GameSettings,
     next_phase: &mut NextState<AppPhase>,
 ) {
     let pm = PendingMatch {
         config: cfg,
+        extra_opponents,
         local_team: 0,
         mode: MatchMode::SinglePlayer,
         demo: None,
@@ -1161,6 +1216,7 @@ fn watch_lan_auto_start(
         let local_team = lan.0.local_slot();
         let pm = PendingMatch {
             config: cfg,
+            extra_opponents: Vec::new(),
             local_team,
             mode: MatchMode::Lan,
             demo: None,

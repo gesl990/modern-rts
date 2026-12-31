@@ -122,6 +122,7 @@ fn autostart_for_dev(
             difficulty: settings.difficulty,
             seed: 0x5EED_2026_12_29,
         },
+        extra_opponents: Vec::new(),
         local_team,
         mode: MatchMode::SinglePlayer,
         demo,

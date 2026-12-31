@@ -394,3 +394,45 @@ fn state_hash_covers_tank_aps_cooldown_difference() {
     b.units[tank_b as usize].as_mut().unwrap().aps_cd = 17;
     assert_ne!(a.state_hash(), b.state_hash(), "aps_cd difference must change state_hash");
 }
+
+#[test]
+fn local_opponents_spawn_and_step_deterministically() {
+    use super::seats::LocalOpponent;
+    let extra = [
+        LocalOpponent { faction: Faction::HeavyBrigade, difficulty: 0 },
+        LocalOpponent { faction: Faction::Swarm, difficulty: 1 },
+        LocalOpponent { faction: Faction::HeavyBrigade, difficulty: 2 },
+        LocalOpponent { faction: Faction::Swarm, difficulty: 1 },
+    ];
+    for map_id in 0..8 {
+        let cfg = super::MatchConfig { map_id, ..Default::default() };
+        let mut a = SimWorld::new_with_opponents(cfg, &extra);
+        let mut b = SimWorld::new_with_opponents(cfg, &extra);
+        assert_eq!(a.players.len(), 6);
+        assert_eq!(a.ai_difficulties, vec![None, Some(1), Some(0), Some(1), Some(2), Some(1)]);
+        for seat in 0..6 {
+            assert!(a.buildings.iter().flatten().any(|building| building.team == seat));
+            let (x, z) = a.spawn_positions[seat as usize];
+            assert!(a.grid.get_terrain(x, z).ground_passable());
+        }
+        for _ in 0..40 {
+            a.step(&[]);
+            b.step(&[]);
+            assert_eq!(a.state_hash(), b.state_hash());
+        }
+    }
+}
+
+#[test]
+fn local_match_ends_when_one_seat_remains() {
+    use super::seats::LocalOpponent;
+    let mut sim = SimWorld::new_with_opponents(
+        super::MatchConfig::default(),
+        &[LocalOpponent { faction: Faction::Swarm, difficulty: 1 }],
+    );
+    sim.players[0].defeated = true;
+    sim.players[1].defeated = true;
+    sim.check_victory();
+    assert!(sim.game_over);
+    assert_eq!(sim.winner, Some(2));
+}

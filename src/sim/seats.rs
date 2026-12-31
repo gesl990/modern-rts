@@ -14,6 +14,13 @@ pub const MIN_SEATS: usize = 2;
 pub const MAX_SEATS: usize = 6;
 pub const MAX_TEAMS: u8 = crate::core::fog::MAX_FOG_TEAMS as u8;
 
+/// A local computer opponent. Network seats are configured separately.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalOpponent {
+    pub faction: Faction,
+    pub difficulty: u8,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SeatController {
     Human,

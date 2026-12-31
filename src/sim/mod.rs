@@ -42,6 +42,26 @@ pub fn player_spawn_cells(map_id: usize) -> [(i32, i32); 2] {
     [(11 + offset, 11), (60 - offset, 60)]
 }
 
+fn local_spawn_positions(grid: &Grid, count: usize) -> Vec<(i32, i32)> {
+    let mut starts = player_spawn_cells(grid.map_id).to_vec();
+    let candidates = [(11, 60), (60, 11), (24, 11), (48, 60)];
+    for (cx, cz) in candidates.into_iter().take(count.saturating_sub(2)) {
+        let mut best: Option<(i32, i32, i32)> = None;
+        for z in 4..MAP_H as i32 - 4 {
+            for x in 4..MAP_W as i32 - 4 {
+                if starts.iter().any(|&(sx, sz)| (sx - x).pow(2) + (sz - z).pow(2) < 12 * 12) { continue; }
+                if !(-2..=2).all(|dz| (-2..=2).all(|dx| grid.get_terrain(x + dx, z + dz).ground_passable())) { continue; }
+                let score = (cx - x).pow(2) + (cz - z).pow(2);
+                if best.map_or(true, |(old, _, _)| score < old) { best = Some((score, x, z)); }
+            }
+        }
+        // The supported maps have ample land; retain a deterministic fallback.
+        let (_, x, z) = best.unwrap_or((0, cx, cz));
+        starts.push((x, z));
+    }
+    starts
+}
+
 #[derive(Clone, Debug)]
 pub struct ProdItem {
     pub unit: UnitKind,
@@ -203,7 +223,10 @@ pub struct SimWorld {
     pub config: MatchConfig,
     pub grid: Grid,
     pub fog: FogOfWar,
-    pub players: [PlayerState; 2],
+    pub players: Vec<PlayerState>,
+    /// Seat-indexed local controller settings and map starts.
+    pub ai_difficulties: Vec<Option<u8>>,
+    pub spawn_positions: Vec<(i32, i32)>,
     pub units: Vec<Option<Unit>>,       // indexed directly by object ID
     pub buildings: Vec<Option<Building>>, // shares the same object ID namespace with units
     pub lmrs: Vec<Option<Lmr>>,         // separate array indexed by slot, Lmr.id unique object ID
@@ -241,7 +264,25 @@ pub fn step_towards(x: i64, z: i64, tx: i64, tz: i64, step: u32) -> (i64, i64) {
 
 impl SimWorld {
     pub fn new(config: MatchConfig) -> Self {
+        Self::new_with_opponents(config, &[])
+    }
+
+    /// Local free-for-all matches support up to four additional computer seats.
+    /// LAN continues to use the two-seat configuration until its protocol is migrated.
+    pub fn new_with_opponents(config: MatchConfig, extra: &[seats::LocalOpponent]) -> Self {
+        let extra = &extra[..extra.len().min(seats::MAX_SEATS - 2)];
         let grid = Grid::new(config.map_id);
+        let mut factions = config.factions.to_vec();
+        factions.extend(extra.iter().map(|o| o.faction));
+        let mut ai_difficulties: Vec<Option<u8>> = config.ai_enabled.iter()
+            .map(|&enabled| enabled.then_some(config.difficulty.min(2))).collect();
+        ai_difficulties.extend(extra.iter().map(|o| Some(o.difficulty.min(2))));
+        let spawn_positions = local_spawn_positions(&grid, factions.len());
+        let players = factions.iter().map(|&faction| PlayerState {
+            faction, energy: 3200, compute: 1600, income_e_milli: 0, income_c_milli: 0,
+            income_e_rem: 0, income_c_rem: 0, power_gen: 0, power_load: 0,
+            brownout: false, emp_cd: 0, recon_cd: 0, defeated: false,
+        }).collect();
         let mut sim = Self {
             tick: 0,
             rng: Rng::new(config.seed),
@@ -249,10 +290,9 @@ impl SimWorld {
             config,
             grid,
             fog: FogOfWar::new(),
-            players: [
-                PlayerState { faction: config.factions[0], energy: 3200, compute: 1600, income_e_milli: 0, income_c_milli: 0, income_e_rem: 0, income_c_rem: 0, power_gen: 0, power_load: 0, brownout: false, emp_cd: 0, recon_cd: 0, defeated: false },
-                PlayerState { faction: config.factions[1], energy: 3200, compute: 1600, income_e_milli: 0, income_c_milli: 0, income_e_rem: 0, income_c_rem: 0, power_gen: 0, power_load: 0, brownout: false, emp_cd: 0, recon_cd: 0, defeated: false },
-            ],
+            players,
+            ai_difficulties,
+            spawn_positions,
             units: vec![None],
             buildings: vec![None], // ID 0 reserved as "none"
             lmrs: Vec::new(),
@@ -263,15 +303,12 @@ impl SimWorld {
             game_over: false,
         };
         sim.spawn_map_nodes();
-        let spawns = player_spawn_cells(config.map_id);
-        for team in 0..2u8 {
-            let (sx, sz) = spawns[team as usize];
-            sim.spawn_building(hq_for_faction(config.factions[team as usize]), team, sx - 1, sz - 1, true);
-            let off = if team == 0 { 4 } else { -4 };
-            let mcv_kind = if team == 0 { UnitKind::BrigadeMcv } else { UnitKind::SwarmMcv };
+        for team in 0..sim.players.len() as u8 {
+            let (sx, sz) = sim.spawn_positions[team as usize];
+            sim.spawn_building(hq_for_faction(sim.players[team as usize].faction), team, sx - 1, sz - 1, true);
+            let off = if sx < MAP_W as i32 / 2 { 4 } else { -4 };
             // Only give starting MCV when faction matches the unit type, spawn faction-correct MCV explicitly.
             let mcv = if sim.players[team as usize].faction == Faction::HeavyBrigade { UnitKind::BrigadeMcv } else { UnitKind::SwarmMcv };
-            let _ = mcv_kind;
             sim.spawn_unit_near(mcv, team, sx + off, sz + 3);
             // Starting escort/recon units so command & combat work from second 0.
             let u1 = if sim.players[team as usize].faction == Faction::HeavyBrigade { UnitKind::BrigadeIfv } else { UnitKind::SwarmUgv };
@@ -460,24 +497,24 @@ impl SimWorld {
 
     // ---------------- main tick ----------------
 
-    pub fn step(&mut self, inputs: &[Vec<Cmd>; 2]) {
+    pub fn step(&mut self, inputs: &[Vec<Cmd>]) {
         if self.game_over {
             self.tick += 1;
             self.events.clear();
             return;
         }
         self.events.clear();
-        for team in 0..2u8 {
-            for cmd in &inputs[team as usize] {
-                self.apply_cmd(team, cmd);
+        for (team, cmds) in inputs.iter().take(self.players.len()).enumerate() {
+            for cmd in cmds {
+                self.apply_cmd(team as u8, cmd);
             }
         }
         // 1. Economy & power grid.
         self.update_economy_and_power();
         // 2. AI commanders issue normal `Cmd`s through exact same entry point.
-        for team in 0..2u8 {
-            if self.config.ai_enabled[team as usize] {
-                self.run_ai_commander(team as usize);
+        for team in 0..self.players.len() {
+            if self.ai_difficulties[team].is_some() && !self.players[team].defeated {
+                self.run_ai_commander(team);
             }
         }
         // 3. Building construction & production queues.
@@ -774,7 +811,7 @@ impl SimWorld {
 
     fn update_economy_and_power(&mut self) {
         let tps = TICKS_PER_SEC as i64;
-        for team in 0..2usize {
+        for team in 0..self.players.len() {
             let mut gen_sum: i32 = 0;
             let mut load = 0;
             let mut e_rate = 4; // base command post trickle
@@ -927,29 +964,27 @@ impl SimWorld {
             let nx = sub_from_cell(n.x);
             let nz = sub_from_cell(n.z);
             let r2 = range_sq(3);
-            let mut counts = [0u32; 2];
+            let mut counts = vec![0u32; self.players.len()];
             for u in self.units.iter().flatten() {
                 if !u.air && dist_sq(u.x, u.z, nx, nz) <= r2 { counts[u.team as usize] += 1; }
             }
             for b in self.buildings.iter().flatten() {
                 if b.completed() {
                     let d = b.kind.def();
-                    if dist_sq_to_rect(nx, nz, b.x as i64 * SUB, b.z as i64 * SUB, d.w, d.h) <= range_sq(3) { counts[b.team as usize] += 1; }
+                    if dist_sq_to_rect(nx, nz, b.x as i64 * SUB, b.z as i64 * SUB, d.w, d.h) <= range_sq(3) {
+                        counts[b.team as usize] += 1;
+                    }
                 }
             }
-            if counts[0] > 0 && counts[1] == 0 {
-                if n.owner == 0 { n.cap_progress = 100; n.cap_team = 0; }
-                else {
-                    if n.cap_team != 0 { n.cap_progress = 0; n.cap_team = 0; }
-                    n.cap_progress = (n.cap_progress + 5).min(100);
-                    if n.cap_progress >= 100 { n.owner = 0; }
-                }
-            } else if counts[1] > 0 && counts[0] == 0 {
-                if n.owner == 1 { n.cap_progress = 100; n.cap_team = 1; }
-                else {
-                    if n.cap_team != 1 { n.cap_progress = 0; n.cap_team = 1; }
-                    n.cap_progress = (n.cap_progress + 5).min(100);
-                    if n.cap_progress >= 100 { n.owner = 1; }
+            let mut present = counts.iter().enumerate().filter(|(_, n)| **n > 0).map(|(i, _)| i as i8);
+            if let Some(team) = present.next() {
+                if present.next().is_none() {
+                    if n.owner == team { n.cap_progress = 100; n.cap_team = team; }
+                    else {
+                        if n.cap_team != team { n.cap_progress = 0; n.cap_team = team; }
+                        n.cap_progress = (n.cap_progress + 5).min(100);
+                        if n.cap_progress >= 100 { n.owner = team; }
+                    }
                 }
             }
         }
@@ -988,18 +1023,19 @@ impl SimWorld {
 
     fn check_victory(&mut self) {
         if self.game_over { return; }
-        for team in 0..2u8 {
+        for team in 0..self.players.len() as u8 {
             let has_bld = self.buildings.iter().flatten().any(|b| b.team == team);
             let has_mcv = self.units.iter().flatten().any(|u| u.team == team && is_mcv(u.kind));
             if !has_bld && !has_mcv && !self.players[team as usize].defeated {
                 self.players[team as usize].defeated = true;
             }
         }
-        let d0 = self.players[0].defeated;
-        let d1 = self.players[1].defeated;
-        if d0 || d1 {
+        let mut remaining = self.players.iter().enumerate()
+            .filter(|(_, p)| !p.defeated).map(|(i, _)| i as u8);
+        let winner = remaining.next();
+        if remaining.next().is_none() {
             self.game_over = true;
-            self.winner = if d0 && d1 { None } else if d0 { Some(1) } else { Some(0) };
+            self.winner = winner;
             self.events.push(SimEvent::GameOver { winner: self.winner });
         }
     }
@@ -1009,6 +1045,11 @@ impl SimWorld {
         h.write_u32(self.tick);
         h.write_u64(self.rng.state);
         h.write_u32(self.next_id);
+        h.write_u32(self.players.len() as u32);
+        for (i, &(x, z)) in self.spawn_positions.iter().enumerate() {
+            h.write_i64(x as i64); h.write_i64(z as i64);
+            h.write_u32(self.ai_difficulties[i].map_or(0, |d| d as u32 + 1));
+        }
         for p in &self.players {
             h.write_i64(p.energy); h.write_i64(p.compute);
             h.write_u32(p.power_gen as u32); h.write_u32(p.power_load as u32);
@@ -1109,7 +1150,7 @@ impl SimWorld {
     }
 
     pub fn recompute_power_and_fog(&mut self) {
-        for team in 0..2usize {
+        for team in 0..self.players.len() {
             let mut sources: Vec<(i32, i32, i32)> = Vec::new();
             for u in self.units.iter().flatten() {
                 if u.team as usize != team { continue; }
