@@ -61,7 +61,7 @@ impl Plugin for InputPlugin {
             .init_resource::<GroupTapTracker>()
             .init_resource::<DragBox>()
             .add_systems(Startup, setup_drag_box_ui)
-            .add_systems(Update, (keyboard_camera_and_shortcuts, pointer_and_touch_input, update_drag_box_visual)
+            .add_systems(Update, (keyboard_camera_and_shortcuts, pointer_and_touch_input, double_click_same_kind, update_drag_box_visual)
                 .chain()
                 .run_if(in_state(AppPhase::Match))
                 .run_if(|controls: Res<crate::session::MatchControls>| !controls.open));
@@ -282,14 +282,12 @@ fn keyboard_camera_and_shortcuts(
 
     // Space: focus the camera on the local headquarters.
     if keys.just_pressed(KeyCode::Space) {
-        if let Some(s) = sim.as_ref() {
-            let hq = crate::rules::defs::hq_for_faction(s.world.players[s.local_team as usize].faction);
-            let hq_id = s.world.buildings.iter().flatten()
-                .find(|b| b.team == s.local_team && b.hp > 0 && b.kind == hq)
-                .map(|b| b.id);
-            if let Some((x, z)) = hq_id.and_then(|id| s.world.entity_center(id)) {
-                rig.target = Vec3::new(x as f32 / crate::core::SUB as f32, 0.0, z as f32 / crate::core::SUB as f32);
-            }
+        let hq = crate::rules::defs::hq_for_faction(sim.world.players[sim.local_team as usize].faction);
+        let hq_id = sim.world.buildings.iter().flatten()
+            .find(|b| b.team == sim.local_team && b.hp > 0 && b.kind == hq)
+            .map(|b| b.id);
+        if let Some((x, z)) = hq_id.and_then(|id| sim.world.entity_center(id)) {
+            rig.target = Vec3::new(x as f32 / crate::core::SUB as f32, 0.0, z as f32 / crate::core::SUB as f32);
         }
     }
 
@@ -322,8 +320,6 @@ fn pointer_and_touch_input(
     mut hover: ResMut<HoverCell>,
     mut drag: ResMut<DragBox>,
     keys: Res<ButtonInput<KeyCode>>,
-    time: Res<Time>,
-    mut last_click: Local<Option<(Vec2, f64)>>,
 ) {
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let Ok(window) = windows.single() else { return };
@@ -409,20 +405,7 @@ fn pointer_and_touch_input(
     if let Some(cur) = window.cursor_position() {
         if mouse.just_pressed(MouseButton::Left) {
             if !layout::ui_blocks_point(cur, ww, wh) {
-                let now = time.elapsed_secs_f64();
-                let plain_click = build.0.is_none() && aim.0.is_none() && mode.0 == SelectionMode::Normal;
-                let is_double = plain_click && last_click.is_some_and(|(p, t)| now - t < 0.35 && (cur - p).length() < 8.0);
-                *last_click = if !plain_click || is_double { None } else { Some((cur, now)) };
-                if is_double {
-                    // Double-click selects every alive friendly entity of the clicked kind.
-                    if let Some(g) = screen_to_ground(cam, gt, cur, 0.0) {
-                        if let Some(id) = find_entity_near(&sim, g.x, g.z, false) {
-                            let picked = same_kind_selection(&sim.world, sim.local_team, id);
-                            if !picked.is_empty() { local_sel.0 = picked; }
-                        }
-                    }
-                    drag.active = false;
-                } else if build.0.is_some() || aim.0.is_some() {
+                if build.0.is_some() || aim.0.is_some() {
                     // Desktop build / support-skill placement happens on left click on the map.
                     if let Some(g) = screen_to_ground(cam, gt, cur, 0.0) {
                         if let Some((cmd, keep_build)) = plan_build_or_power_command(&sim.world, sim.local_team, build.0, aim.0, g.x, g.z, shift) {
@@ -496,6 +479,43 @@ fn pointer_and_touch_input(
 
 fn ev_pos_or_center(window: &Window, _ev: &bevy::input::mouse::MouseWheel) -> Vec2 {
     window.cursor_position().unwrap_or(Vec2::new(window.width() * 0.5, window.height() * 0.5))
+}
+
+/// Double-click on a friendly entity selects every alive friendly entity of the same kind.
+/// Runs right after the pointer system so it can cancel the box-select drag the second
+/// press would otherwise start, which also suppresses that release's single click-select.
+fn double_click_same_kind(
+    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    cam_q: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    time: Res<Time>,
+    sim: Option<Res<GameSim>>,
+    mut local_sel: ResMut<LocalSelection>,
+    mut build: ResMut<BuildPlacement>,
+    mut aim: ResMut<SupportAim>,
+    mut mode: ResMut<OrderMode>,
+    mut drag: ResMut<DragBox>,
+    mut last_click: Local<Option<(Vec2, f64)>>,
+) {
+    if !mouse.just_pressed(MouseButton::Left) { return; }
+    let Some(sim) = sim else { return };
+    let Ok(window) = windows.single() else { return };
+    let Some(cur) = window.cursor_position() else { return };
+    if layout::ui_blocks_point(cur, window.width(), window.height()) { *last_click = None; return; }
+    let now = time.elapsed_secs_f64();
+    let plain = build.0.is_none() && aim.0.is_none() && mode.0 == SelectionMode::Normal;
+    let is_double = plain && last_click.is_some_and(|(p, t)| now - t < 0.35 && (cur - p).length() < 8.0);
+    *last_click = if !plain || is_double { None } else { Some((cur, now)) };
+    if !is_double { return; }
+    if let Ok((cam, gt)) = cam_q.single() {
+        if let Some(g) = screen_to_ground(cam, gt, cur, 0.0) {
+            if let Some(id) = find_entity_near(&sim, g.x, g.z, false) {
+                let picked = same_kind_selection(&sim.world, sim.local_team, id);
+                if !picked.is_empty() { local_sel.0 = picked; }
+            }
+        }
+    }
+    drag.active = false;
 }
 
 fn handle_select_at(x: f32, z: f32, additive: bool, sim: &GameSim, local_sel: &mut LocalSelection) {
