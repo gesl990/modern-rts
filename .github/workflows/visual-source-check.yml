@@ -2,7 +2,7 @@ name: Visual Source Check
 
 on:
   push:
-    branches: [ 'feature/visual-foundation', 'feature/local-multi-ai', 'feature/ai-commanders', 'feature/lan-ai-seats', 'feature/map-geography' ]
+    branches: [ 'feature/visual-foundation', 'feature/local-multi-ai', 'feature/ai-commanders', 'feature/lan-ai-seats', 'feature/map-geography', 'feature/model-surfaces' ]
   workflow_dispatch:
 
 jobs:
