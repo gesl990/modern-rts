@@ -8,8 +8,8 @@ pub mod grid;
 pub mod pathfind;
 
 pub const SUB: i64 = 1024;
-pub const MAP_W: usize = 72;
-pub const MAP_H: usize = 72;
+pub const MAP_W: usize = 96;
+pub const MAP_H: usize = 96;
 
 pub const fn sub_from_cell(c: i32) -> i64 {
     (c as i64) * SUB + SUB / 2

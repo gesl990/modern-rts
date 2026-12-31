@@ -27,7 +27,7 @@ use crate::sim::{Building, SimEvent, SimWorld};
 
 use models::{lmr_model, ModelCache, Part, Shape, Spinner, TurretPivot};
 
-pub const MAP_WORLD: f32 = 72.0;
+pub const MAP_WORLD: f32 = 96.0;
 
 struct ViewObj {
     root: Entity,

@@ -97,9 +97,9 @@ impl MatchControls {
     }
 }
 
-fn reset_match_controls(mut controls: ResMut<MatchControls>) {
+fn reset_match_controls(mut controls: ResMut<MatchControls>, settings: Res<crate::settings::GameSettings>) {
     controls.open = false;
-    controls.speed_index = 1;
+    controls.speed_index = settings.game_speed.min(2); // 读取设置里的默认速度（局域网时后续会被覆盖为1）
     controls.message.clear();
 }
 
@@ -139,7 +139,7 @@ pub struct CameraRig {
 
 impl Default for CameraRig {
     fn default() -> Self {
-        Self { target: Vec3::new(14.0, 0.0, 14.0), yaw: 0.0, zoom: 24.0 }
+        Self { target: Vec3::new(18.0, 0.0, 18.0), yaw: 0.0, zoom: 28.0 }
     }
 }
 
@@ -295,7 +295,7 @@ pub fn create_world_for_match(pm: &PendingMatch, _settings: &GameSettings) -> (S
     let mut rig = CameraRig::default();
     let (sx, sz) = player_spawn_cells(cfg.map_id)[pm.local_team as usize];
     rig.target = Vec3::new(sx as f32, 0.0, sz as f32 + 2.0);
-    rig.zoom = 24.0;
+    rig.zoom = 28.0;
 
     if let Some(demo) = &pm.demo {
         match demo.as_str() {
@@ -451,8 +451,8 @@ fn apply_combat_demo(world: &mut SimWorld, team: u8, rig: &mut CameraRig) {
     }
     world.fog.add_temp_reveal(team as usize, 36, 35, 20, world.tick + 8000);
     world.recompute_power_and_fog();
-    rig.target = Vec3::new(35.0, 0.0, 35.0);
-    rig.zoom = 25.0;
+    rig.target = Vec3::new(48.0, 0.0, 48.0);  // 96格中心
+    rig.zoom = 28.0;
 }
 
 fn apply_strike_demo(world: &mut SimWorld, team: u8, rig: &mut CameraRig) {

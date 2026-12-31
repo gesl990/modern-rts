@@ -50,11 +50,12 @@ pub const MAP_CATALOG: [(usize, &str, &str); 8] = [
 
 pub fn river_center_x(y: usize) -> i32 {
     let wave = ((y * 7 + 5) % 23) as i32 - 11;
-    36 + wave / 6
+    48 + wave / 6  // 中心从 36 → 48（96/2）
 }
 
 pub fn is_bridge_row(y: usize) -> bool {
-    (14..=16).contains(&y) || (35..=37).contains(&y) || (56..=58).contains(&y)
+    // 72格下桥位 14-16, 35-37, 56-58 → 96格按比例 ×4/3: 19-21, 47-49, 75-77
+    (19..=21).contains(&y) || (47..=49).contains(&y) || (75..=77).contains(&y)
 }
 
 // Map-specific river courses keep the crossing geography legible while
@@ -67,13 +68,13 @@ fn map_river_x(map_id: usize, z: usize) -> i32 {
     };
     match map_id {
         0 => river_center_x(z as usize),
-        1 => 34 + triangle(48) / 3,
-        2 => 36 + triangle(68) / 5,
-        3 => 36 + triangle(36) / 2,
-        4 => 30 + z / 6 + triangle(40) / 5,
-        5 => 37 + triangle(60) / 8,
-        6 => 40 + triangle(44) / 4,
-        7 => 32 + triangle(52) / 3,
+        1 => 45 + triangle(64) / 3,   // 34→45, 48→64
+        2 => 48 + triangle(90) / 5,   // 36→48, 68→90
+        3 => 48 + triangle(48) / 2,   // 36→48, 36→48
+        4 => 40 + z / 6 + triangle(53) / 5,  // 30→40, 40→53
+        5 => 49 + triangle(80) / 8,   // 37→49, 60→80
+        6 => 53 + triangle(59) / 4,   // 40→53, 44→59
+        7 => 43 + triangle(69) / 3,   // 32→43, 52→69
         _ => river_center_x(z as usize),
     }
 }
@@ -81,13 +82,13 @@ fn map_river_x(map_id: usize, z: usize) -> i32 {
 fn map_bridge_row(map_id: usize, z: usize) -> bool {
     let rows: &[usize] = match map_id {
         0 => return is_bridge_row(z),
-        1 => &[12, 35, 56],
-        2 => &[18, 35, 49, 61],
-        3 => &[10, 34, 55],
-        4 => &[15, 36, 60],
-        5 => &[13, 28, 36, 54],
-        6 => &[17, 36, 57],
-        7 => &[11, 35, 53],
+        1 => &[16, 47, 75],   // 12→16, 35→47, 56→75
+        2 => &[24, 47, 65, 81],  // 18→24, 35→47, 49→65, 61→81
+        3 => &[13, 45, 73],   // 10→13, 34→45, 55→73
+        4 => &[20, 48, 80],   // 15→20, 36→48, 60→80
+        5 => &[17, 37, 48, 72],  // 13→17, 28→37, 36→48, 54→72
+        6 => &[23, 48, 76],   // 17→23, 36→48, 57→76
+        7 => &[15, 47, 71],   // 11→15, 35→47, 53→71
         _ => return is_bridge_row(z),
     };
     rows.iter().any(|&start| z >= start && z < start + 3)
@@ -115,8 +116,8 @@ fn terrain_noise(x: i32, z: i32, scale: i32, map: usize) -> i32 {
 /// Fixed perimeter cells for industrial compounds. Roads crossing them remain open.
 pub fn compound_perimeter(map_id: usize, x: i32, z: i32) -> bool {
     let (x0, z0, x1, z1) = match map_id {
-        6 => (19, 19, 28, 28),
-        7 => (46, 43, 55, 52),
+        6 => (25, 25, 37, 37),  // 19→25, 28→37
+        7 => (61, 57, 73, 69),  // 46→61, 43→57, 55→73, 52→69
         _ => return false,
     };
     ((x == x0 || x == x1) && (z0..=z1).contains(&z))
@@ -188,23 +189,23 @@ impl Grid {
                 }
             }
         }
-        // Highland ridges (impassable to ground, flyable for air) placed away from lanes.
+        // Highland ridges — 坐标按 ×4/3 缩放（72→96）
         let ridges: &[(i32, i32, i32, i32)] = match map_id {
-            0 => &[(22, 7, 27, 11), (45, 60, 50, 64), (8, 30, 12, 35), (59, 37, 63, 42)],
-            1 => &[(18, 12, 23, 17), (49, 54, 54, 59), (14, 48, 18, 52), (53, 20, 57, 24)],
-            2 => &[(24, 24, 28, 29), (43, 42, 47, 47), (13, 21, 17, 26), (54, 45, 58, 50)],
-            3 => &[(5, 20, 10, 27), (19, 43, 24, 47), (48, 12, 53, 16), (62, 44, 66, 50)],
-            4 => &[(4, 36, 10, 44), (20, 53, 25, 58), (47, 6, 54, 11), (62, 25, 67, 33)],
-            6 => &[(7, 24, 10, 29), (48, 10, 52, 14), (45, 59, 49, 64)],
-            7 => &[(15, 47, 19, 51), (44, 28, 47, 32), (57, 35, 61, 38)],
-            5 => &[(17, 5, 22, 9), (8, 45, 12, 50), (48, 58, 53, 63), (60, 12, 64, 17)],
-            _ => &[(22, 7, 27, 11), (45, 60, 50, 64), (8, 30, 12, 35), (59, 37, 63, 42)],
+            0 => &[(29, 9, 36, 15), (60, 80, 67, 85), (11, 40, 16, 47), (79, 49, 84, 56)],
+            1 => &[(24, 16, 31, 23), (65, 72, 72, 79), (19, 64, 24, 69), (71, 27, 76, 32)],
+            2 => &[(32, 32, 37, 39), (57, 56, 63, 63), (17, 28, 23, 35), (72, 60, 77, 67)],
+            3 => &[(7, 27, 13, 36), (25, 57, 32, 63), (64, 16, 71, 21), (83, 59, 88, 67)],
+            4 => &[(5, 48, 13, 59), (27, 71, 33, 77), (63, 8, 72, 15), (83, 33, 89, 44)],
+            6 => &[(9, 32, 13, 39), (64, 13, 69, 19), (60, 79, 65, 85)],
+            7 => &[(20, 63, 25, 68), (59, 37, 63, 43), (76, 47, 81, 51)],
+            5 => &[(23, 7, 29, 12), (11, 60, 16, 67), (64, 77, 71, 84), (80, 16, 85, 23)],
+            _ => &[(29, 9, 36, 15), (60, 80, 67, 85), (11, 40, 16, 47), (79, 49, 84, 56)],
         };
         for &(x0, y0, x1, y1) in ridges {
             for y in y0..=y1 {
                 for x in x0..=x1 {
-                    // Keep roads and bridge approaches clear.
-                    if (x >= 30 && x <= 42) || (y >= 34 && y <= 38) {
+                    // Keep roads and bridge approaches clear (96格下中心带约 40-56).
+                    if (x >= 40 && x <= 56) || (y >= 46 && y <= 50) {
                         continue;
                     }
                     if map_id != 0 {
@@ -220,12 +221,12 @@ impl Grid {
                 }
             }
         }
-        // Urban ruins clusters (passable, cover flavor).
+        // Urban ruins clusters — 坐标 ×4/3
         let urbans: &[(i32, i32)] = match map_id {
-            3 => &[(14, 18), (56, 53)],
-            4 => &[(25, 18), (45, 52), (12, 56)],
-            5 => &[(25, 18), (27, 25), (44, 46), (49, 51), (55, 39), (19, 39)],
-            _ => &[(18, 21), (53, 49), (18, 50), (53, 21)],
+            3 => &[(19, 24), (75, 71)],
+            4 => &[(33, 24), (60, 69), (16, 75)],
+            5 => &[(33, 24), (36, 33), (59, 61), (65, 68), (73, 52), (25, 52)],
+            _ => &[(24, 28), (71, 65), (24, 67), (71, 28)],
         };
         for &(ux, uy) in urbans {
             for dy in -2..=2 {
@@ -240,57 +241,56 @@ impl Grid {
                 }
             }
         }
-        // Additional natural waterways stay clear of the main river and its bridges.
+        // Additional natural waterways — 96格比例
         if map_id == 6 || map_id == 7 {
             for z in 0..MAP_H as i32 {
                 for x in 0..MAP_W as i32 {
                     let water = if map_id == 6 {
-                        let dx = (x - 14) as f32 / 8.0;
-                        let dz = (z - 39) as f32 / 10.0;
+                        let dx = (x - 19) as f32 / 11.0;  // 14→19, 8→11
+                        let dz = (z - 52) as f32 / 13.0;  // 39→52, 10→13
                         dx * dx + dz * dz < 1.0
                     } else {
-                        let coast = 65.0 - 16.0 * (1.0 - ((z as f32 - 13.0) / 17.0).abs()).max(0.0);
+                        let coast = 87.0 - 21.0 * (1.0 - ((z as f32 - 17.0) / 23.0).abs()).max(0.0); // 65→87, 16→21, 13→17, 17→23
                         x as f32 > coast
                     };
-                    if water && (x - map_river_x(map_id, z as usize)).abs() > 7 {
+                    if water && (x - map_river_x(map_id, z as usize)).abs() > 9 { // 7→9
                         g.set_terrain(x, z, Terrain::Water);
                     }
                 }
             }
         }
-        // Diagonal main roads linking spawns to the central bridge.
+        // Diagonal main roads linking spawns to the central bridge — 96格
         if map_id == 0 {
-            for i in 0..40i32 {
-                g.paint_road(10 + i, 12 + i * 23 / 39);
-                g.paint_road(61 - i, 59 - i * 23 / 39);
+            for i in 0..53i32 {  // 40→53
+                g.paint_road(13 + i, 16 + i * 31 / 52);   // 10→13, 12→16
+                g.paint_road(82 - i, 79 - i * 31 / 52);   // 61→82, 59→79
             }
         } else {
-            // Connect both starting areas to the actual central crossing.
-            let bridge_x = map_river_x(map_id, 37);
-            let bend = match map_id { 1 => -5, 3 => 7, 4 => -6, 5 => 3, _ => 0 };
-            for i in 0..=48i32 {
-                let x0 = 11 + (bridge_x - 11) * i / 48;
-                let z0 = 11 + 26 * i / 48 + bend * i * (48 - i) / 576;
-                let x1 = 60 + (bridge_x - 60) * i / 48;
-                let z1 = 60 + (37 - 60) * i / 48 - bend * i * (48 - i) / 576;
+            let bridge_x = map_river_x(map_id, 49);  // 37→49
+            let bend = match map_id { 1 => -7, 3 => 9, 4 => -8, 5 => 4, _ => 0 };
+            for i in 0..=64i32 {  // 48→64
+                let x0 = 15 + (bridge_x - 15) * i / 64;  // 11→15
+                let z0 = 15 + 35 * i / 64 + bend * i * (64 - i) / 1024;  // 11→15, 26→35
+                let x1 = 80 + (bridge_x - 80) * i / 64;  // 60→80
+                let z1 = 80 + (49 - 80) * i / 64 - bend * i * (64 - i) / 1024;  // 60→80, 37→49
                 g.paint_road(x0, z0);
                 g.paint_road(x1, z1);
             }
             // A riverside service road links the secondary crossings.
-            for z in 8..64i32 {
+            for z in 11..85i32 {  // 8→11, 64→85
                 let rx = map_river_x(map_id, z as usize);
-                g.paint_road(rx - 6, z);
-                g.paint_road(rx + 5, z);
+                g.paint_road(rx - 8, z);  // -6→-8
+                g.paint_road(rx + 7, z);  // +5→+7
                 if map_bridge_row(map_id, z as usize) {
-                    for x in rx - 6..=rx + 5 { g.paint_road(x, z); }
+                    for x in rx - 8..=rx + 7 { g.paint_road(x, z); }
                 }
             }
         }
-        // Secondary roads follow the terrain and preserve impassable cells.
+        // Secondary roads — 96格
         if map_id == 5 {
-            for i in 0..20 {
-                g.paint_road(17 + i, 23 + i / 5);
-                g.paint_road(42 + i, 47 - i / 5);
+            for i in 0..27 {  // 20→27
+                g.paint_road(23 + i, 31 + i / 5);  // 17→23, 23→31
+                g.paint_road(56 + i, 63 - i / 5);  // 42→56, 47→63
             }
         }
         // Solid industrial perimeter. Road cells form gates and stay traversable.
@@ -303,8 +303,8 @@ impl Grid {
                 }
             }
         }
-        // Clear spawn plateaus (10,11), (11,10), (60,60), (61,60) etc.
-        for (sx, sy) in [(11, 11), (60, 60)] {
+        // Clear spawn plateaus — 96格出生点：(14,14) 和 (80,80)
+        for (sx, sy) in [(15i32, 15i32), (80i32, 80i32)] {
             for dy in -4..=4 {
                 for dx in -4..=4 {
                     if (dx * dx + dy * dy) <= 18 {

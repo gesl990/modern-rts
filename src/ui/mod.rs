@@ -38,6 +38,7 @@ pub enum MenuPage {
     Commanders,
     Lan,
     Help,
+    Settings,
 }
 
 #[derive(Resource, Clone)]
@@ -58,6 +59,8 @@ pub struct MenuState {
     pub name_str: String,
     pub focus: Option<u8>,
     pub note: String,
+    pub default_speed: u8,  // 0=0.5x, 1=1x, 2=1.5x, 3=2x
+    pub volume_pct: u8,     // 0-100
 }
 
 impl Default for MenuState {
@@ -79,6 +82,8 @@ impl Default for MenuState {
             name_str: "前线指挥官".into(),
             focus: None,
             note: String::new(),
+            default_speed: 1,
+            volume_pct: 65,
         }
     }
 }
@@ -126,6 +131,8 @@ pub enum UiAction {
     SetMatchSpeed(u8),
     QuickSave,
     QuickLoad,
+    SetGameSpeed(u8),
+    SetVolume(u8), // 0-100 整数，映射到 0.0-1.0
     SetHudTab(HudTab),
     SelectBuild(BuildingKind),
     SelectSkill(u8),
@@ -223,7 +230,7 @@ impl Plugin for GameUiPlugin {
             .init_resource::<BattleNotices>()
             .add_systems(OnEnter(AppPhase::Match), clear_battle_notices)
             .add_observer(on_ui_action)
-            .add_systems(Startup, spawn_ui_roots)
+            .add_systems(Startup, (spawn_ui_roots, init_menu_state_from_settings).chain())
             .add_systems(OnEnter(AppPhase::Menu), enter_menu_ui)
             .add_systems(OnExit(AppPhase::Menu), cleanup_menu_despawn)
             .add_systems(OnExit(AppPhase::Match), exit_hud_ui)
@@ -265,6 +272,12 @@ fn spawn_ui_roots(mut commands: Commands) {
     ));
 }
 
+fn init_menu_state_from_settings(settings: Res<crate::settings::GameSettings>, mut ms: ResMut<MenuState>) {
+    ms.default_speed = settings.game_speed.min(3);
+    ms.volume_pct = (settings.volume * 100.0).round().clamp(0.0, 100.0) as u8;
+    ms.map_id = settings.map_id;
+    ms.difficulty = settings.difficulty;
+}
 fn enter_menu_ui(mut ms: ResMut<MenuState>) {
     ms.note.clear();
     ms.focus = None;
@@ -393,7 +406,7 @@ fn build_menu_ui(p: &mut ChildSpawnerCommands, ms: &MenuState, lan: Option<&LanS
     )).with_children(|panel| {
         // Page tabs
         panel.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8.0), margin: UiRect::bottom(px(6.0)), ..default() }).with_children(|tabs| {
-            for (label, page) in [("作战主页", MenuPage::Home), ("单人遭遇战", MenuPage::Single), ("局域网对战", MenuPage::Lan), ("战术手册", MenuPage::Help)] {
+            for (label, page) in [("作战主页", MenuPage::Home), ("单人遭遇战", MenuPage::Single), ("局域网对战", MenuPage::Lan), ("战术手册", MenuPage::Help), ("设置", MenuPage::Settings)] {
                 tabs.spawn(btn_base(UiAction::GoPage(page), 122.0, 38.0, ms.page == page)).with_child(text(label, 15.0, TEXT_MAIN));
             }
         });
@@ -405,6 +418,7 @@ fn build_menu_ui(p: &mut ChildSpawnerCommands, ms: &MenuState, lan: Option<&LanS
             MenuPage::Commanders => page_commanders(panel, ms),
             MenuPage::Lan => page_lan(panel, ms, lan, icons),
             MenuPage::Help => page_help(panel),
+            MenuPage::Settings => page_settings(panel, ms),
         }
     });
 
@@ -796,6 +810,50 @@ fn page_help(p: &mut ChildSpawnerCommands) {
     for l in lines {
         p.spawn(text(l, 13.5, TEXT_MAIN)).insert(Node { max_width: px(508.0), margin: UiRect::bottom(px(3.0)), ..default() });
     }
+}
+
+fn page_settings(p: &mut ChildSpawnerCommands, ms: &MenuState) {
+    p.spawn(bold_text("游戏设置", 19.0, CYAN));
+    p.spawn(text("以下设置保存到本地配置文件，下次启动自动恢复。", 13.0, TEXT_DIM))
+        .insert(Node { margin: UiRect::bottom(px(10.0)), ..default() });
+
+    // ── 游戏速度 ──────────────────────────────────────────
+    p.spawn(bold_text("默认游戏速度（单机有效，局域网固定为正常速度）", 15.0, TEXT_MAIN))
+        .insert(Node { margin: UiRect::top(px(6.0)), ..default() });
+    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8.0), margin: UiRect::bottom(px(14.0)), ..default() })
+        .with_children(|row| {
+            for (idx, label, hint) in [
+                (0u8, "0.5 倍 · 慢速", "适合新手，有充足时间思考"),
+                (1,   "正常 · 1 倍",   "标准游戏节奏（推荐）"),
+                (2,   "1.5 倍 · 快速",  "适合熟练玩家"),
+                (3,   "2 倍 · 极速",   "高强度快攻节奏"),
+            ] {
+                row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(4.0), align_items: AlignItems::Center, ..default() })
+                    .with_children(|col| {
+                        col.spawn(btn_base(UiAction::SetGameSpeed(idx), 134.0, 40.0, ms.default_speed == idx))
+                            .with_child(text(label, 13.5, TEXT_MAIN));
+                        col.spawn(text(hint, 11.0, TEXT_DIM))
+                            .insert(Node { max_width: px(134.0), ..default() });
+                    });
+            }
+        });
+
+    // ── 音量 ───────────────────────────────────────────────
+    p.spawn(bold_text("主音量", 15.0, TEXT_MAIN))
+        .insert(Node { margin: UiRect::top(px(4.0)), ..default() });
+    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8.0), margin: UiRect::bottom(px(14.0)), align_items: AlignItems::Center, ..default() })
+        .with_children(|row| {
+            for (pct, label) in [(0u8, "静音"), (25, "25%"), (50, "50%"), (65, "65%"), (80, "80%"), (100, "100%")] {
+                let vol_now = (ms.volume_pct as f32 / 100.0 * 100.0).round() as u8;
+                let active = (vol_now as i32 - pct as i32).abs() <= 5;
+                row.spawn(btn_base(UiAction::SetVolume(pct), 76.0, 36.0, active))
+                    .with_child(text(label, 13.0, TEXT_MAIN));
+            }
+        });
+
+    // ── 提示 ───────────────────────────────────────────────
+    p.spawn(text("💡 提示：对局中也可在「对局菜单（P 键）」里即时调整当前局的速度（0.5 / 正常 / 2 倍）。", 13.0, TEXT_DIM))
+        .insert(Node { max_width: px(540.0), ..default() });
 }
 
 // ---------------- HUD ----------------
@@ -1353,7 +1411,6 @@ fn on_ui_action(
     mut hud_tab: ResMut<HudTab>,
     mut controls: ResMut<MatchControls>,
     mut next_phase: ResMut<NextState<AppPhase>>,
-    settings: Res<GameSettings>,
     mut context: UiContext,
     mut local_sel: ResMut<LocalSelection>,
     mut pending: ResMut<crate::session::PendingCmds>,
@@ -1362,6 +1419,8 @@ fn on_ui_action(
     mut mode: ResMut<OrderMode>,
     lan: Option<ResMut<LanSessionResource>>,
     sim: Option<Res<GameSim>>,
+    mut settings: ResMut<GameSettings>,
+    mut audio_volume: ResMut<bevy::audio::GlobalVolume>,
 ) {
     let Ok(action) = actions.get(activate.entity) else { return };
     match action {
@@ -1408,6 +1467,20 @@ fn on_ui_action(
             if sim.as_ref().is_some_and(|s| s.mode == MatchMode::SinglePlayer) {
                 controls.speed_index = (*speed).min(2);
             }
+        }
+        UiAction::SetGameSpeed(speed) => {
+            let spd = (*speed).min(3);
+            ms.default_speed = spd;
+            settings.game_speed = spd;
+            settings.save();
+        }
+        UiAction::SetVolume(pct) => {
+            let p = (*pct).min(100);
+            ms.volume_pct = p;
+            let vol = p as f32 / 100.0;
+            settings.volume = vol;
+            settings.save();
+            audio_volume.global_volume = vol;
         }
         UiAction::SetHudTab(tab) => { *hud_tab = *tab; }
         UiAction::GoPage(pg) => { ms.page = *pg; ms.focus = None; ms.note.clear(); }

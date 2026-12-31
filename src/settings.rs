@@ -15,6 +15,8 @@ pub struct GameSettings {
     pub my_faction: Faction,
     pub map_id: usize,
     pub volume: f32,
+    /// 游戏速度档位：0=0.5倍, 1=正常, 2=1.5倍, 3=2倍（单机生效，局域网固定为1）
+    pub game_speed: u8,
 }
 
 impl Default for GameSettings {
@@ -26,6 +28,19 @@ impl Default for GameSettings {
             my_faction: Faction::HeavyBrigade,
             map_id: 0,
             volume: 0.65,
+            game_speed: 1,
+        }
+    }
+}
+
+impl GameSettings {
+    /// 将档位转换为实际速度倍数
+    pub fn speed_multiplier(&self) -> f32 {
+        match self.game_speed {
+            0 => 0.5,
+            2 => 1.5,
+            3 => 2.0,
+            _ => 1.0,
         }
     }
 }

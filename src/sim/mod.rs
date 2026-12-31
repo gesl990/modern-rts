@@ -42,23 +42,24 @@ impl Default for MatchConfig {
 
 pub fn player_spawn_cells(map_id: usize) -> [(i32, i32); 2] {
     let offset = (map_id % 3) as i32;
-    [(11 + offset, 11), (60 - offset, 60)]
+    // 72格出生点 (11,11)/(60,60) → 96格 ×4/3 ≈ (15,15)/(80,80)
+    [(15 + offset, 15), (80 - offset, 80)]
 }
 
 fn local_spawn_positions(grid: &Grid, count: usize) -> Vec<(i32, i32)> {
     let mut starts = player_spawn_cells(grid.map_id).to_vec();
-    let candidates = [(11, 60), (60, 11), (24, 11), (48, 60)];
+    // 72格额外出生点 (11,60)/(60,11)/(24,11)/(48,60) → 96格 ×4/3
+    let candidates = [(15, 80), (80, 15), (32, 15), (64, 80)];
     for (cx, cz) in candidates.into_iter().take(count.saturating_sub(2)) {
         let mut best: Option<(i32, i32, i32)> = None;
-        for z in 4..MAP_H as i32 - 4 {
-            for x in 4..MAP_W as i32 - 4 {
-                if starts.iter().any(|&(sx, sz)| (sx - x).pow(2) + (sz - z).pow(2) < 12 * 12) { continue; }
+        for z in 5..MAP_H as i32 - 5 {
+            for x in 5..MAP_W as i32 - 5 {
+                if starts.iter().any(|&(sx, sz)| (sx - x).pow(2) + (sz - z).pow(2) < 16 * 16) { continue; }
                 if !(-2..=2).all(|dz| (-2..=2).all(|dx| grid.get_terrain(x + dx, z + dz).ground_passable())) { continue; }
                 let score = (cx - x).pow(2) + (cz - z).pow(2);
                 if best.map_or(true, |(old, _, _)| score < old) { best = Some((score, x, z)); }
             }
         }
-        // The supported maps have ample land; retain a deterministic fallback.
         let (_, x, z) = best.unwrap_or((0, cx, cz));
         starts.push((x, z));
     }

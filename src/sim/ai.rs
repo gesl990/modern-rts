@@ -144,8 +144,8 @@ impl SimWorld {
 
         // Send idle spare MCV to expand away from base.
         for mid in idle_mcv {
-            let dir = if my_spawn.0 < 36 { 10 } else { -10 };
-            self.apply_cmd(t, &Cmd::Move { units: vec![mid], x: (my_spawn.0 + dir).clamp(4, 67), z: (my_spawn.1 + 6).clamp(4, 67), attack_move: false });
+            let dir = if my_spawn.0 < 48 { 13 } else { -13 };  // 36→48中线，10→13偏移
+            self.apply_cmd(t, &Cmd::Move { units: vec![mid], x: (my_spawn.0 + dir).clamp(5, 90), z: (my_spawn.1 + 8).clamp(5, 90), attack_move: false });
         }
 
         // Capture strategic resource nodes with small early detachments when not under threat.
