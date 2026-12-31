@@ -98,7 +98,7 @@ impl SimWorld {
         if self.tick % 20 != 0 { return; }
         let my_spawn = self.spawn_positions[team];
         let enemy_spawn = self.spawn_positions.iter().enumerate()
-            .filter(|(i, _)| *i != team && !self.players[*i].defeated)
+            .filter(|(i, _)| !self.allied(*i as u8, team as u8) && !self.players[*i].defeated)
             .min_by_key(|(_, (x, z))| (x - my_spawn.0).pow(2) + (z - my_spawn.1).pow(2))
             .map(|(_, p)| *p).unwrap_or(my_spawn);
         let hq_pos = self.buildings.iter().flatten()
@@ -109,7 +109,7 @@ impl SimWorld {
         // Detect intruders near our base.
         let mut intruders: Vec<u32> = Vec::new();
         for u in self.units.iter().flatten() {
-            if u.team != t && u.hp > 0
+            if !self.allied(u.team, t) && u.hp > 0
                 && self.fog.cell_visible(team, cell_from_sub(u.x), cell_from_sub(u.z))
                 && dist_sq(u.x, u.z, hq_pos.0, hq_pos.1) <= range_sq(19)
             {
@@ -192,7 +192,7 @@ impl SimWorld {
                 .filter(|b| {
                     let cx = b.x + b.kind.def().w as i32 / 2;
                     let cz = b.z + b.kind.def().h as i32 / 2;
-                    b.team != t && b.hp > 0
+                    !self.allied(b.team, t) && b.hp > 0
                         && b.kind.def().weapon.intercepts
                         && self.fog.cell_visible(team, cx, cz)
                 })
@@ -201,7 +201,7 @@ impl SimWorld {
                 .filter(|b| {
                     let cx = b.x + b.kind.def().w as i32 / 2;
                     let cz = b.z + b.kind.def().h as i32 / 2;
-                    b.team != t && b.hp > 0 && self.fog.cell_visible(team, cx, cz)
+                    !self.allied(b.team, t) && b.hp > 0 && self.fog.cell_visible(team, cx, cz)
                 })
                 .min_by_key(|b| {
                     let (bx, bz) = b.center_sub();

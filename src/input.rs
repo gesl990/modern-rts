@@ -133,7 +133,7 @@ fn issue_context_command(sim: &GameSim, local_sel: &LocalSelection, gx: f32, gz:
     let cz = gz.clamp(0.5, 71.5) as i32;
     let own_units: Vec<u32> = local_sel.0.iter().copied().filter(|&id| sim.world.unit(id).map_or(false, |u| u.team == sim.local_team)).collect();
     let own_buildings: Vec<u32> = local_sel.0.iter().copied().filter(|&id| sim.world.building(id).map_or(false, |b| b.team == sim.local_team)).collect();
-    let enemy_target = find_entity_near(sim, gx, gz, false).filter(|&id| sim.world.entity_team(id).map_or(false, |t| t != sim.local_team));
+    let enemy_target = find_entity_near(sim, gx, gz, false).filter(|&id| sim.world.entity_team(id).map_or(false, |t| !sim.world.allied(t, sim.local_team)));
 
     if !own_units.is_empty() {
         if let Some(tid) = enemy_target {

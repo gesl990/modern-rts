@@ -41,8 +41,8 @@ pub enum UdpMsg {
     Beacon { magic: u32, protocol: u32, name: String, map_id: usize, port: u16 },
     Join { magic: u32, protocol: u32, name: String, faction: Faction },
     Welcome { slot: u8, map_id: usize, seed: u64, host_name: String },
-    LobbyState { map_id: usize, factions: [Faction; 2], client_ready: bool, extra: Vec<LocalOpponent> },
-    Start { map_id: usize, seed: u64, factions: [Faction; 2], extra: Vec<LocalOpponent> },
+    LobbyState { map_id: usize, factions: [Faction; 2], client_ready: bool, extra: Vec<LocalOpponent>, teams: Vec<u8> },
+    Start { map_id: usize, seed: u64, factions: [Faction; 2], extra: Vec<LocalOpponent>, teams: Vec<u8> },
     InputBatch { items: Vec<(u32, Vec<Cmd>)>, ack_frame: u32, hash: Option<(u32, u64)> },
     Frames { items: Vec<FrameItem>, ack_input: u32 },
     Need { from_tick: u32 },
@@ -328,6 +328,12 @@ fn valid_extra(extra: Vec<LocalOpponent>) -> Vec<LocalOpponent> {
         .map(|mut o| { o.difficulty = o.difficulty.min(2); o }).collect()
 }
 
+fn valid_teams(teams: Vec<u8>, count: usize) -> Vec<u8> {
+    if teams.len() == count && teams.iter().all(|&t| (t as usize) < MAX_SEATS)
+        && teams.iter().any(|&t| t != teams[0]) { teams }
+    else { (0..count as u8).collect() }
+}
+
 pub struct LanManager {
     pub socket: UdpSocket,
     pub local_addr: SocketAddr,
@@ -345,6 +351,7 @@ pub struct LanManager {
     pub map_id: usize,
     pub factions: [Faction; 2],
     pub extra_opponents: Vec<LocalOpponent>,
+    pub teams: Vec<u8>,
     client_started: bool,
     pub client_ready: bool,
     pub join_target: Option<SocketAddr>,
@@ -371,7 +378,7 @@ impl LanManager {
             port, rooms: Vec::new(), peer_addr: None, peer_name: String::new(),
             status: format!("局域网房间已开启（UDP 端口 {port}），等待队友加入…"),
             core: None, match_config: None, seed, map_id, factions: [faction, if faction == Faction::HeavyBrigade { Faction::Swarm } else { Faction::HeavyBrigade }],
-            extra_opponents: Vec::new(), client_started: false,
+            extra_opponents: Vec::new(), teams: vec![0, 1], client_started: false,
             client_ready: false, join_target: None,
             last_beacon_sent: Instant::now() - Duration::from_secs(1),
             last_client_send: Instant::now(), last_peer_seen: Instant::now(), discovery_probe_addr: None,
@@ -386,7 +393,7 @@ impl LanManager {
             port, rooms: Vec::new(), peer_addr: None, peer_name: String::new(),
             status: "正在搜索局域网内的主机房间…（也可手动输入IP直接加入）".into(),
             core: None, match_config: None, seed: 0, map_id: 0, factions: [Faction::HeavyBrigade, Faction::Swarm],
-            extra_opponents: Vec::new(), client_started: false,
+            extra_opponents: Vec::new(), teams: vec![0, 1], client_started: false,
             client_ready: false, join_target: None,
             last_beacon_sent: Instant::now() - Duration::from_secs(2),
             last_client_send: Instant::now(), last_peer_seen: Instant::now(), discovery_probe_addr: None,
@@ -409,6 +416,7 @@ impl LanManager {
         if self.phase != LanPhase::HostingLobby || self.peer_addr.is_none() {
             return Err("请等待至少一名玩家加入房间后再开始".into());
         }
+        self.teams = valid_teams(self.teams.clone(), self.extra_opponents.len() + 2);
         self.core = Some(LockstepCore::new(CoreRole::Host, 0));
         self.phase = LanPhase::Playing;
         let cfg = MatchConfig {
@@ -419,7 +427,7 @@ impl LanManager {
             seed: self.seed,
         };
         self.match_config = Some(cfg);
-        self.send_to_peer(&UdpMsg::Start { map_id: self.map_id, seed: self.seed, factions: self.factions, extra: self.extra_opponents.clone() });
+        self.send_to_peer(&UdpMsg::Start { map_id: self.map_id, seed: self.seed, factions: self.factions, extra: self.extra_opponents.clone(), teams: self.teams.clone() });
         self.status = "对战开始！UDP 帧同步运行中".into();
         Ok(())
     }
@@ -456,7 +464,7 @@ impl LanManager {
                     self.last_client_send = Instant::now();
                     if let Some(peer) = self.peer_addr {
                         self.send_to_addr(peer, &UdpMsg::LobbyState { map_id: self.map_id,
-                            factions: self.factions, client_ready: true, extra: self.extra_opponents.clone() });
+                            factions: self.factions, client_ready: true, extra: self.extra_opponents.clone(), teams: self.teams.clone() });
                     }
                 }
                 // Reply handled inline; also passively beacon to broadcast every 1.2s for discovery lists.
@@ -526,7 +534,7 @@ impl LanManager {
                     self.status = format!("玩家「{}」已加入（阵营 {}）", self.peer_name, self.factions[1].name_zh());
                     self.send_to_addr(from, &UdpMsg::Welcome { slot: 1, map_id: self.map_id, seed: self.seed, host_name: self.player_name.clone() });
                     self.send_to_addr(from, &UdpMsg::LobbyState { map_id: self.map_id, factions: self.factions,
-                        client_ready: true, extra: self.extra_opponents.clone() });
+                        client_ready: true, extra: self.extra_opponents.clone(), teams: self.teams.clone() });
                 }
             }
             UdpMsg::Welcome { slot, map_id, seed, host_name } if self.phase == LanPhase::Joining => {
@@ -540,20 +548,22 @@ impl LanManager {
                 self.status = format!("已连接主机「{}」，等待房主开始对战…", self.peer_name);
                 let _ = slot;
             }
-            UdpMsg::LobbyState { map_id, factions, client_ready, extra } => {
+            UdpMsg::LobbyState { map_id, factions, client_ready, extra, teams } => {
                 if matches!(self.phase, LanPhase::ClientLobby | LanPhase::Joining) {
                     self.map_id = map_id;
                     self.factions = factions;
                     self.client_ready = client_ready;
                     self.extra_opponents = valid_extra(extra);
+                    self.teams = valid_teams(teams, self.extra_opponents.len() + 2);
                     self.last_peer_seen = Instant::now();
                 }
             }
-            UdpMsg::Start { map_id, seed, factions, extra } => {
+            UdpMsg::Start { map_id, seed, factions, extra, teams } => {
                 if matches!(self.phase, LanPhase::ClientLobby | LanPhase::Joining) {
                     self.map_id = map_id;
                     self.seed = seed;
                     self.extra_opponents = valid_extra(extra);
+                    self.teams = valid_teams(teams, self.extra_opponents.len() + 2);
                     self.factions = factions;
                     self.my_faction = factions[1];
                     self.core = Some(LockstepCore::new(CoreRole::Client(1), 1));
@@ -592,7 +602,7 @@ impl LanManager {
             && self.last_beacon_sent.elapsed() >= Duration::from_millis(500) {
             self.last_beacon_sent = Instant::now();
             self.send_to_peer(&UdpMsg::Start { map_id: self.map_id, seed: self.seed,
-                factions: self.factions, extra: self.extra_opponents.clone() });
+                factions: self.factions, extra: self.extra_opponents.clone(), teams: self.teams.clone() });
         }
         // Host: push completed frame batches + resend `Need` responses immediately.
         if matches!(self.core.as_ref().map(|c| c.role), Some(CoreRole::Host)) {
@@ -784,6 +794,7 @@ mod tests {
             LocalOpponent { faction: Faction::HeavyBrigade, difficulty: 0 },
             LocalOpponent { faction: Faction::Swarm, difficulty: 2 },
         ];
+        host.teams = vec![0, 1, 0, 1];
         host.start_match().unwrap();
         for _ in 0..120 {
             host.pump(); client.pump();
@@ -796,6 +807,9 @@ mod tests {
         assert_eq!(host.extra_opponents, client.extra_opponents);
         let mut wh = SimWorld::new_with_opponents(cfg, &host.extra_opponents);
         let mut wc = SimWorld::new_with_opponents(cfg, &client.extra_opponents);
+        assert_eq!(host.teams, client.teams);
+        assert!(wh.set_teams(&host.teams));
+        assert!(wc.set_teams(&client.teams));
         for _ in 0..6000 {
             host.pump(); client.pump();
             if let Some(arr) = host.advance_tick(0, wh.tick, Vec::new()) {

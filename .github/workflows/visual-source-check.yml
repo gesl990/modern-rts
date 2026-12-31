@@ -2,7 +2,7 @@ name: Visual Source Check
 
 on:
   push:
-    branches: [ 'feature/visual-foundation', 'feature/local-multi-ai', 'feature/ai-commanders', 'feature/lan-ai-seats', 'feature/map-geography', 'feature/model-surfaces' ]
+    branches: [ 'feature/visual-foundation', 'feature/local-multi-ai', 'feature/ai-commanders', 'feature/lan-ai-seats', 'feature/map-geography', 'feature/model-surfaces', 'feature/allied-seats' ]
   workflow_dispatch:
 
 jobs:
@@ -33,3 +33,6 @@ jobs:
       - name: Run map geography tests
         if: github.ref == 'refs/heads/feature/map-geography'
         run: cargo test --locked --lib catalog_
+      - name: Run alliance regression tests
+        if: github.ref == 'refs/heads/feature/allied-seats'
+        run: cargo test --locked --lib alliance_seats

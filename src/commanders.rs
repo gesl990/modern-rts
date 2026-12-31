@@ -107,8 +107,8 @@ fn translate(plan: Plan, world: &SimWorld, team: u8) -> Vec<Cmd> {
             (!units.is_empty()).then_some(Cmd::Move { units, x, z, attack_move: false })
         }
         PlanOrder::Engage { units, target } => {
-            let visible_enemy = world.unit(target).is_some_and(|u| u.team != team && u.hp > 0 && world.unit_visible_to(u, team))
-                || world.building(target).is_some_and(|b| b.team != team && b.hp > 0 && world.building_visible_to(b, team));
+            let visible_enemy = world.unit(target).is_some_and(|u| !world.allied(u.team, team) && u.hp > 0 && world.unit_visible_to(u, team))
+                || world.building(target).is_some_and(|b| !world.allied(b.team, team) && b.hp > 0 && world.building_visible_to(b, team));
             let units = owned(units);
             (visible_enemy && !units.is_empty()).then_some(Cmd::Attack { units, target })
         }

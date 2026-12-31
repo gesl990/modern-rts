@@ -40,6 +40,7 @@ pub enum SelectionMode {
 pub struct PendingMatch {
     pub config: MatchConfig,
     pub extra_opponents: Vec<LocalOpponent>,
+    pub teams: Vec<u8>,
     pub local_team: u8,
     pub mode: MatchMode,
     pub demo: Option<String>,
@@ -57,6 +58,7 @@ impl Default for PendingMatch {
                 seed: 20261229,
             },
             extra_opponents: Vec::new(),
+            teams: Vec::new(),
             local_team: 0,
             mode: MatchMode::SinglePlayer,
             demo: None,
@@ -260,6 +262,7 @@ pub fn issue_group_move(pending: &mut PendingCmds, unit_ids: &[u32], x: i32, z: 
 pub fn create_world_for_match(pm: &PendingMatch, _settings: &GameSettings) -> (SimWorld, CameraRig) {
     let cfg = pm.config;
     let mut world = SimWorld::new_with_opponents(cfg, &pm.extra_opponents);
+    if !pm.teams.is_empty() { world.set_teams(&pm.teams); }
     set_viewer_team(pm.local_team);
     let mut rig = CameraRig::default();
     let (sx, sz) = player_spawn_cells(cfg.map_id)[pm.local_team as usize];

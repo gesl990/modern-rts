@@ -70,6 +70,7 @@ fn play_frame_audio(
     settings: Res<GameSettings>,
     bank: Option<Res<SoundBank>>,
     events: Res<crate::session::FrameSimEvents>,
+    sim: Option<Res<crate::session::GameSim>>,
     mut throttles: ResMut<AudioThrottles>,
     mut ui_sounds: ResMut<UiSoundQueue>,
     mut commands: Commands,
@@ -110,7 +111,10 @@ fn play_frame_audio(
                 if local_team_eq(team, crate::session::local_viewer_team()) { ("build_done", 0.35, 0.40) } else { continue; }
             }
             SimEvent::GameOver { winner } => {
-                if team_opt_eq(winner, crate::session::local_viewer_team()) { ("victory", 999.0, 0.7) } else { ("defeat", 999.0, 0.65) }
+                if sim.as_ref().map_or_else(
+                    || team_opt_eq(winner, crate::session::local_viewer_team()),
+                    |s| winner.is_some_and(|w| s.world.allied(w, s.local_team)),
+                ) { ("victory", 999.0, 0.7) } else { ("defeat", 999.0, 0.65) }
             }
             SimEvent::DataLink { .. } => continue,
         };

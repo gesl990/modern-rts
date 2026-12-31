@@ -45,6 +45,7 @@ pub struct MenuState {
     pub faction: Faction,
     pub opponent_faction: Faction,
     pub extra_opponents: Vec<LocalOpponent>,
+    pub teams: Vec<u8>,
     pub commanders: Vec<crate::commanders::CommanderConfig>,
     pub commander_seat: usize,
     pub commander_select_all: bool,
@@ -65,6 +66,7 @@ impl Default for MenuState {
             faction: Faction::HeavyBrigade,
             opponent_faction: Faction::Swarm,
             extra_opponents: Vec::new(),
+            teams: (0..MAX_SEATS as u8).collect(),
             commanders: vec![Default::default(); MAX_SEATS - 1],
             commander_seat: 0,
             commander_select_all: false,
@@ -101,6 +103,8 @@ pub enum UiAction {
     RemoveOpponent(usize),
     ToggleOpponentFaction(usize),
     CycleOpponentDifficulty(usize),
+    CycleTeam(usize),
+    LanCycleTeam(usize),
     FocusField(u8),
     PickCommander(usize),
     CycleProvider,
@@ -291,10 +295,10 @@ fn menu_text_field_input(keys: Res<ButtonInput<KeyCode>>, mut ms: ResMut<MenuSta
 
 fn menu_signature(ms: &MenuState, lan: Option<&LanSessionResource>) -> String {
     let mut s = format!("{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{:?}|{}|", ms.page, ms.faction, ms.opponent_faction, ms.map_id, ms.difficulty, ms.port_str, ms.ip_str, ms.name_str, ms.focus, ms.note);
-    s.push_str(&format!("{:?}|{}|{}|", ms.extra_opponents, ms.commander_seat, ms.commander_revision));
+    s.push_str(&format!("{:?}|{:?}|{}|{}|", ms.extra_opponents, ms.teams, ms.commander_seat, ms.commander_revision));
     if let Some(l) = lan {
         let m = &l.0;
-        s.push_str(&format!("{:?}|{}|{}|{}|{}|{}|{:?}|", m.phase, m.status, m.peer_name, m.rooms.len(), m.client_ready, m.my_faction as u8, m.extra_opponents));
+        s.push_str(&format!("{:?}|{}|{}|{}|{}|{}|{:?}|", m.phase, m.status, m.peer_name, m.rooms.len(), m.client_ready, m.my_faction as u8, (&m.extra_opponents, &m.teams)));
         for r in &m.rooms { s.push_str(&format!("{};", r.addr)); }
     }
     s
@@ -523,6 +527,9 @@ fn page_opponents(p: &mut ChildSpawnerCommands, ms: &MenuState) {
     p.spawn(text("每个席位独立对抗。首个人机的阵营与难度在遭遇战页面设置。", 14.0, TEXT_DIM))
         .insert(Node { max_width: px(480.0), ..default() });
     p.spawn(bold_text(format!("当前 {} / {} 席", 2 + ms.extra_opponents.len(), MAX_SEATS), 16.0, TEXT_MAIN));
+    p.spawn(text("玩家属于阵线 1。相同阵线的席位共享视野并共同获胜。", 13.0, TEXT_DIM));
+    p.spawn(btn_base(UiAction::CycleTeam(1), 210.0, 32.0, false))
+        .with_child(text(format!("人机 1 · 阵线 {}", ms.teams[1] + 1), 13.0, CYAN));
     for (i, opponent) in ms.extra_opponents.iter().enumerate() {
         p.spawn(Node {
             flex_direction: FlexDirection::Row, align_items: AlignItems::Center,
@@ -531,6 +538,8 @@ fn page_opponents(p: &mut ChildSpawnerCommands, ms: &MenuState) {
             row.spawn(text(format!("人机 {}", i + 2), 13.0, TEXT_MAIN));
             row.spawn(btn_base(UiAction::ToggleOpponentFaction(i), 150.0, 36.0, false))
                 .with_child(text(opponent.faction.name_zh(), 12.0, TEXT_MAIN));
+            row.spawn(btn_base(UiAction::CycleTeam(i + 2), 70.0, 36.0, false))
+                .with_child(text(format!("阵线 {}", ms.teams[i + 2] + 1), 12.0, CYAN));
             let label = ["简单", "标准", "困难"][opponent.difficulty.min(2) as usize];
             row.spawn(btn_base(UiAction::CycleOpponentDifficulty(i), 72.0, 36.0, false))
                 .with_child(text(label, 12.0, CYAN));
@@ -650,11 +659,18 @@ fn page_lan(p: &mut ChildSpawnerCommands, ms: &MenuState, lan: Option<&LanSessio
             p.spawn(text(format!("当前状态：{:?} · {}", m.phase, m.status), 13.0, TEXT_MAIN)).insert(Node { max_width: px(510.0), ..default() });
             p.spawn(text(format!("我方阵营：{}  本地地址：{}  对方玩家：{}", m.my_faction.name_zh(), m.local_addr, if m.peer_name.is_empty() { "尚未加入".into() } else { m.peer_name.clone() }), 13.0, CYAN));
             if m.phase == LanPhase::HostingLobby {
+                p.spawn(text("相同阵线的席位共享视野并共同获胜。", 12.0, TEXT_DIM));
+                for i in 0..2 {
+                    p.spawn(btn_base(UiAction::LanCycleTeam(i), 180.0, 28.0, false))
+                        .with_child(text(format!("玩家 {} · 阵线 {}", i + 1, m.teams[i] + 1), 12.0, CYAN));
+                }
                 for (i, opponent) in m.extra_opponents.iter().enumerate() {
                     p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(5.0), ..default() }).with_children(|row| {
                         row.spawn(text(format!("人机 {}", i + 1), 13.0, TEXT_MAIN));
                         row.spawn(btn_base(UiAction::LanToggleAiFaction(i), 150.0, 30.0, false))
                             .with_child(text(opponent.faction.name_zh(), 12.0, CYAN));
+                        row.spawn(btn_base(UiAction::LanCycleTeam(i + 2), 65.0, 30.0, false))
+                            .with_child(text(format!("阵线 {}", m.teams[i + 2] + 1), 12.0, CYAN));
                         row.spawn(btn_base(UiAction::LanCycleAiDifficulty(i), 70.0, 30.0, false))
                             .with_child(text(["简单", "标准", "困难"][opponent.difficulty.min(2) as usize], 12.0, TEXT_MAIN));
                         row.spawn(btn_base(UiAction::LanRemoveAi(i), 60.0, 30.0, false))
@@ -1007,7 +1023,7 @@ fn update_hud_texts(
     let mut show_go = false;
     if let Some(w) = sim.world.winner {
         show_go = true;
-        let win = w == sim.local_team;
+        let win = sim.world.allied(w, sim.local_team);
         texts.push((HudSlot::GameOverTitle, if win { "任务达成 · 敌方总部覆灭".into() } else { "阵地失守 · 指挥部被摧毁".into() }, if win { GREEN_OK } else { RED_WARN }));
         texts.push((HudSlot::GameOverSub, format!("战役结束于 {} 分 {} 秒 · 共推演 {} 逻辑帧", secs / 60, secs % 60, sim.world.tick), TEXT_DIM));
     } else if sim.world.game_over {
@@ -1184,6 +1200,9 @@ fn on_ui_action(
         UiAction::RemoveOpponent(i) => {
             if *i < ms.extra_opponents.len() {
                 ms.extra_opponents.remove(*i);
+                ms.teams.remove(*i + 2);
+                let unused = (0..MAX_SEATS as u8).find(|t| !ms.teams.contains(t)).unwrap_or(0);
+                ms.teams.push(unused);
                 ms.commanders.remove(*i + 1);
                 ms.commanders.push(Default::default());
                 ms.commander_seat = 0;
@@ -1192,6 +1211,18 @@ fn on_ui_action(
         UiAction::ToggleOpponentFaction(i) => {
             if let Some(o) = ms.extra_opponents.get_mut(*i) {
                 o.faction = if o.faction == Faction::HeavyBrigade { Faction::Swarm } else { Faction::HeavyBrigade };
+            }
+        }
+        UiAction::CycleTeam(i) => {
+            let count = 2 + ms.extra_opponents.len();
+            cycle_team(&mut ms.teams, *i, count);
+        }
+        UiAction::LanCycleTeam(i) => {
+            if let Some(mut l) = lan {
+                if l.0.phase == LanPhase::HostingLobby {
+                    let count = 2 + l.0.extra_opponents.len();
+                    cycle_team(&mut l.0.teams, *i, count);
+                }
             }
         }
         UiAction::CycleOpponentDifficulty(i) => {
@@ -1223,7 +1254,11 @@ fn on_ui_action(
                 difficulty: ms.difficulty,
                 seed: 0x1F_2026_12_29_u64,
             };
-            start_single_match(&mut commands, cfg, ms.extra_opponents.clone(), &ms.commanders, &settings, &mut next_phase);
+            if !ms.teams[..2 + ms.extra_opponents.len()].iter().any(|&t| t != ms.teams[0]) {
+                ms.note = "至少需要两条对抗阵线".into(); return;
+            }
+            start_single_match(&mut commands, cfg, ms.extra_opponents.clone(), &ms.teams,
+                &ms.commanders, &settings, &mut next_phase);
         }
         UiAction::LanHost => {
             let mut l = match LanManager::start_host(ms.port(), ms.name_str.clone(), 0, ms.faction) {
@@ -1262,12 +1297,17 @@ fn on_ui_action(
                 if l.0.phase == LanPhase::HostingLobby && l.0.extra_opponents.len() < MAX_SEATS - 2 {
                     let faction = if l.0.extra_opponents.len() % 2 == 0 { Faction::HeavyBrigade } else { Faction::Swarm };
                     l.0.extra_opponents.push(LocalOpponent { faction, difficulty: ms.difficulty });
+                    let unused = (0..MAX_SEATS as u8).find(|t| !l.0.teams.contains(t)).unwrap_or(0);
+                    l.0.teams.push(unused);
                 }
             }
         }
         UiAction::LanRemoveAi(i) => {
             if let Some(mut l) = lan {
-                if l.0.phase == LanPhase::HostingLobby && *i < l.0.extra_opponents.len() { l.0.extra_opponents.remove(*i); }
+                if l.0.phase == LanPhase::HostingLobby && *i < l.0.extra_opponents.len() {
+                    l.0.extra_opponents.remove(*i);
+                    l.0.teams.remove(*i + 2);
+                }
             }
         }
         UiAction::LanToggleAiFaction(i) => {
@@ -1341,16 +1381,27 @@ fn on_ui_action(
     }
 }
 
+fn cycle_team(teams: &mut [u8], seat: usize, count: usize) {
+    if seat >= count || count > teams.len() { return; }
+    let old = teams[seat];
+    for offset in 1..=MAX_SEATS as u8 {
+        teams[seat] = (old + offset) % MAX_SEATS as u8;
+        if teams[..count].iter().any(|&t| t != teams[0]) { break; }
+    }
+}
+
 fn start_single_match(
     commands: &mut Commands,
     cfg: crate::sim::MatchConfig,
     extra_opponents: Vec<LocalOpponent>,
+    teams: &[u8],
     commanders: &[crate::commanders::CommanderConfig],
     settings: &GameSettings,
     next_phase: &mut NextState<AppPhase>,
 ) {
     let pm = PendingMatch {
         config: cfg,
+        teams: teams[..2 + extra_opponents.len()].to_vec(),
         extra_opponents,
         local_team: 0,
         mode: MatchMode::SinglePlayer,
@@ -1393,6 +1444,7 @@ fn watch_lan_auto_start(
         let pm = PendingMatch {
             config: cfg,
             extra_opponents: lan.0.extra_opponents.clone(),
+            teams: lan.0.teams.clone(),
             local_team,
             mode: MatchMode::Lan,
             demo: None,

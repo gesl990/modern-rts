@@ -77,13 +77,13 @@ impl SimWorld {
     pub fn is_pos_jammed(&self, victim_team: u8, x: i64, z: i64) -> bool {
         for u in self.units.iter().flatten() {
             let r = u.kind.def().jammer_radius;
-            if r > 0 && u.team != victim_team && u.emp_ticks == 0 && dist_sq(x, z, u.x, u.z) <= range_sq(r) {
+            if r > 0 && !self.allied(u.team, victim_team) && u.emp_ticks == 0 && dist_sq(x, z, u.x, u.z) <= range_sq(r) {
                 return true;
             }
         }
         for b in self.buildings.iter().flatten() {
             let r = b.kind.def().jammer_radius;
-            if r > 0 && b.team != victim_team && b.completed() && b.emp_ticks == 0 && !self.players[b.team as usize].brownout {
+            if r > 0 && !self.allied(b.team, victim_team) && b.completed() && b.emp_ticks == 0 && !self.players[b.team as usize].brownout {
                 let (bx, bz) = b.center_sub();
                 if dist_sq(x, z, bx, bz) <= range_sq(r) { return true; }
             }
@@ -118,13 +118,13 @@ impl SimWorld {
         let inner2 = (radius_sub / 2) * (radius_sub / 2);
         let mut victims: Vec<(u32, i64)> = Vec::new();
         for u in self.units.iter().flatten() {
-            if u.team != attacker_team && u.hp > 0 && u.id != skip_id && !u.air {
+            if !self.allied(u.team, attacker_team) && u.hp > 0 && u.id != skip_id && !u.air {
                 let d2 = dist_sq(u.x, u.z, x, z);
                 if d2 <= r2 { victims.push((u.id, d2)); }
             }
         }
         for b in self.buildings.iter().flatten() {
-            if b.team != attacker_team && b.hp > 0 && b.id != skip_id {
+            if !self.allied(b.team, attacker_team) && b.hp > 0 && b.id != skip_id {
                 let d = b.kind.def();
                 let d2 = super::dist_sq_to_rect(x, z, b.x as i64 * SUB, b.z as i64 * SUB, d.w, d.h);
                 if d2 <= r2 { victims.push((b.id, d2)); }
@@ -138,7 +138,7 @@ impl SimWorld {
 
     pub(super) fn can_engage_target(&self, shooter_team: u8, w: &WeaponDef, target_id: u32) -> Option<(i64, i64, bool)> {
         let team = self.entity_team(target_id)?;
-        if team == shooter_team { return None; }
+        if self.allied(team, shooter_team) { return None; }
         if let Some(u) = self.unit(target_id) {
             if u.hp <= 0 || !self.unit_visible_to(u, shooter_team) { return None; }
             if (u.air && !w.vs_air) || (!u.air && !w.vs_ground) { return None; }
@@ -354,7 +354,7 @@ impl SimWorld {
         let max2 = range_sq(max_r.max(1));
         let mut best: Option<(i64, u32)> = None;
         for other in self.units.iter().flatten() {
-            if other.team == u.team || other.hp <= 0 { continue; }
+            if self.allied(other.team, u.team) || other.hp <= 0 { continue; }
             if (other.air && !w.vs_air) || (!other.air && !w.vs_ground) { continue; }
             if !self.unit_visible_to(other, u.team) { continue; }
             let d2 = dist_sq(u.x, u.z, other.x, other.z);
@@ -363,7 +363,7 @@ impl SimWorld {
             }
         }
         for b in self.buildings.iter().flatten() {
-            if b.team == u.team || b.hp <= 0 || !w.vs_ground { continue; }
+            if self.allied(b.team, u.team) || b.hp <= 0 || !w.vs_ground { continue; }
             let d = b.kind.def();
             if !self.building_visible_to(b, u.team) { continue; }
             let d2 = super::dist_sq_to_rect(u.x, u.z, b.x as i64 * SUB, b.z as i64 * SUB, d.w, d.h);
@@ -482,13 +482,13 @@ impl SimWorld {
                         let sr2 = range_sq(9);
                         let mut best: Option<(i64, u32)> = None;
                         for u in self.units.iter().flatten() {
-                            if u.team != l.team && !u.air && u.hp > 0 {
+                            if !self.allied(u.team, l.team) && !u.air && u.hp > 0 {
                                 let d2 = dist_sq(u.x, u.z, l.x, l.z);
                                 if d2 <= sr2 && best.map_or(true, |(bd, _)| d2 < bd) { best = Some((d2, u.id)); }
                             }
                         }
                         for b in self.buildings.iter().flatten() {
-                            if b.team != l.team && b.hp > 0 {
+                            if !self.allied(b.team, l.team) && b.hp > 0 {
                                 let (bx, bz) = b.center_sub();
                                 let d2 = dist_sq(bx, bz, l.x, l.z);
                                 if d2 <= sr2 && best.map_or(true, |(bd, _)| d2 < bd) { best = Some((d2, b.id)); }
@@ -566,14 +566,14 @@ impl SimWorld {
         let r2 = range_sq(w.range);
         let mut best_proj: Option<(i64, usize)> = None;
         for (pi, p) in self.projectiles.iter().enumerate() {
-            if p.hp <= 0 || p.team == team || !p.interceptable { continue; }
+            if p.hp <= 0 || self.allied(p.team, team) || !p.interceptable { continue; }
             let d2 = dist_sq(ix, iz, p.x, p.z);
             if d2 <= r2 && best_proj.map_or(true, |(bd, _)| d2 < bd) { best_proj = Some((d2, pi)); }
         }
         let mut best_lmr: Option<(i64, usize)> = None;
         for (li, l) in self.lmrs.iter().enumerate() {
             let Some(l) = l else { continue };
-            if l.hp <= 0 || l.team == team { continue; }
+            if l.hp <= 0 || self.allied(l.team, team) { continue; }
             let d2 = dist_sq(ix, iz, l.x, l.z);
             if d2 <= r2 && best_lmr.map_or(true, |(bd, _)| d2 < bd) { best_lmr = Some((d2, li)); }
         }
@@ -617,7 +617,7 @@ impl SimWorld {
         if w.vs_air {
             let mut best_air: Option<(i64, u32, i64, i64)> = None;
             for u in self.units.iter().flatten() {
-                if u.team != team && u.air && u.hp > 0 {
+                if !self.allied(u.team, team) && u.air && u.hp > 0 {
                     let d2 = dist_sq(ix, iz, u.x, u.z);
                     if d2 <= r2 && best_air.map_or(true, |(bd, ..)| d2 < bd) { best_air = Some((d2, u.id, u.x, u.z)); }
                 }
@@ -651,7 +651,7 @@ impl SimWorld {
             });
             if let Some((mx, mz, _)) = aps_info {
                 let r2 = (SUB * 32 / 10) * (SUB * 32 / 10);
-                if let Some(pi) = self.projectiles.iter().position(|p| p.hp > 0 && p.team != self.units[i].as_ref().unwrap().team && p.interceptable && dist_sq(p.x, p.z, mx, mz) <= r2) {
+                if let Some(pi) = self.projectiles.iter().position(|p| p.hp > 0 && !self.allied(p.team, self.units[i].as_ref().unwrap().team) && p.interceptable && dist_sq(p.x, p.z, mx, mz) <= r2) {
                     let (px, pz) = (self.projectiles[pi].x, self.projectiles[pi].z);
                     self.projectiles[pi].hp = 0;
                     if let Some(u) = self.units[i].as_mut() { u.aps = u.aps.saturating_sub(1); }

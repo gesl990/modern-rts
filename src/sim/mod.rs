@@ -226,6 +226,8 @@ pub struct SimWorld {
     pub players: Vec<PlayerState>,
     /// Seat-indexed local controller settings and map starts.
     pub ai_difficulties: Vec<Option<u8>>,
+    /// Alliance ID per seat. Ownership remains seat-specific.
+    pub teams: Vec<u8>,
     pub spawn_positions: Vec<(i32, i32)>,
     pub units: Vec<Option<Unit>>,       // indexed directly by object ID
     pub buildings: Vec<Option<Building>>, // shares the same object ID namespace with units
@@ -292,6 +294,7 @@ impl SimWorld {
             fog: FogOfWar::new(),
             players,
             ai_difficulties,
+            teams: (0..factions.len() as u8).collect(),
             spawn_positions,
             units: vec![None],
             buildings: vec![None], // ID 0 reserved as "none"
@@ -318,6 +321,19 @@ impl SimWorld {
         }
         sim.recompute_power_and_fog();
         sim
+    }
+
+    pub fn allied(&self, a: u8, b: u8) -> bool {
+        self.teams.get(a as usize).zip(self.teams.get(b as usize))
+            .is_some_and(|(a, b)| a == b)
+    }
+
+    pub fn set_teams(&mut self, teams: &[u8]) -> bool {
+        if teams.len() != self.players.len() || teams.iter().any(|&t| t as usize >= seats::MAX_SEATS)
+            || !teams.iter().any(|&t| t != teams[0]) { return false; }
+        self.teams.clone_from_slice(teams);
+        self.recompute_power_and_fog();
+        true
     }
 
     pub fn spawn_map_nodes(&mut self) {
@@ -542,6 +558,7 @@ impl SimWorld {
     }
 
     fn apply_cmd(&mut self, team: u8, cmd: &Cmd) {
+        let teams = &self.teams;
         match cmd {
             Cmd::Move { units, x, z, attack_move } => {
                 let mut ids: Vec<u32> = units.iter().copied().filter(|&id| self.unit(id).map_or(false, |u| u.team == team)).collect();
@@ -571,7 +588,7 @@ impl SimWorld {
             }
             Cmd::Attack { units, target } => {
                 let eteam = self.entity_team(*target);
-                if eteam.is_none() || eteam == Some(team) { return; }
+                if eteam.is_none_or(|other| self.allied(team, other)) { return; }
                 let (tx, tz) = self.entity_center(*target).unwrap_or((sub_from_cell(10), sub_from_cell(10)));
                 for &id in units {
                     if let Some(mut u) = self.units[id as usize].take() {
@@ -723,19 +740,19 @@ impl SimWorld {
                         self.players[team as usize].emp_cd = 900; // 45s
                         let r2 = range_sq(7);
                         for u in self.units.iter_mut().flatten() {
-                            if u.team != team && dist_sq(u.x, u.z, sx, sz) <= r2 {
+                            if teams[u.team as usize] != teams[team as usize] && dist_sq(u.x, u.z, sx, sz) <= r2 {
                                 u.jam_ticks = u.jam_ticks.max(260);
                                 u.emp_ticks = u.emp_ticks.max(200);
                             }
                         }
                         for b in self.buildings.iter_mut().flatten() {
                             let (bx, bz) = b.center_sub();
-                            if b.team != team && dist_sq(bx, bz, sx, sz) <= r2 {
+                            if teams[b.team as usize] != teams[team as usize] && dist_sq(bx, bz, sx, sz) <= r2 {
                                 b.emp_ticks = b.emp_ticks.max(200);
                             }
                         }
                         for l in self.lmrs.iter_mut().flatten() {
-                            if l.team != team && dist_sq(l.x, l.z, sx, sz) <= r2 { l.hp = 0; }
+                            if teams[l.team as usize] != teams[team as usize] && dist_sq(l.x, l.z, sx, sz) <= r2 { l.hp = 0; }
                         }
                         self.events.push(SimEvent::EmpPulse { x: sx, z: sz, team });
                     }
@@ -1033,7 +1050,7 @@ impl SimWorld {
         let mut remaining = self.players.iter().enumerate()
             .filter(|(_, p)| !p.defeated).map(|(i, _)| i as u8);
         let winner = remaining.next();
-        if remaining.next().is_none() {
+        if remaining.all(|seat| winner.is_some_and(|w| self.allied(w, seat))) {
             self.game_over = true;
             self.winner = winner;
             self.events.push(SimEvent::GameOver { winner: self.winner });
@@ -1049,6 +1066,7 @@ impl SimWorld {
         for (i, &(x, z)) in self.spawn_positions.iter().enumerate() {
             h.write_i64(x as i64); h.write_i64(z as i64);
             h.write_u32(self.ai_difficulties[i].map_or(0, |d| d as u32 + 1));
+            h.write_u32(self.teams[i] as u32);
         }
         for p in &self.players {
             h.write_i64(p.energy); h.write_i64(p.compute);
@@ -1108,7 +1126,7 @@ impl SimWorld {
     }
 
     pub fn unit_visible_to(&self, u: &Unit, viewer: u8) -> bool {
-        if u.team == viewer { return true; }
+        if self.allied(u.team, viewer) { return true; }
         let cx = cell_from_sub(u.x); let cz = cell_from_sub(u.z);
         // Firing muzzle-flash (`reveal_ticks`) only defeats stealth inside an already visible cell.
         // It must never expose a unit through UNSEEN/EXPLORED shroud across the map.
@@ -1118,14 +1136,14 @@ impl SimWorld {
             // Requires an active unjammed detector in range.
             let mut detected = false;
             for other in self.units.iter().flatten() {
-                if other.team != viewer || other.jam_ticks > 0 || other.emp_ticks > 0 { continue; }
+                if !self.allied(other.team, viewer) || other.jam_ticks > 0 || other.emp_ticks > 0 { continue; }
                 let d = other.kind.def();
                 let det = d.detect.max(d.sight / 2);
                 if det > 0 && dist_sq(other.x, other.z, u.x, u.z) <= range_sq(det) { detected = true; break; }
             }
             if !detected {
                 for b in self.buildings.iter().flatten() {
-                    if b.team != viewer || !b.completed() || b.emp_ticks > 0 { continue; }
+                    if !self.allied(b.team, viewer) || !b.completed() || b.emp_ticks > 0 { continue; }
                     let d = b.kind.def();
                     let det = if d.sight >= 18 && self.players[b.team as usize].brownout { d.detect / 3 } else { d.detect };
                     if det > 0 {
@@ -1142,7 +1160,7 @@ impl SimWorld {
     /// Shared visibility predicate for enemy buildings: live state is only visible in currently visible cells.
     pub fn building_visible_to(&self, b: &Building, viewer: u8) -> bool {
         if b.hp <= 0 { return false; }
-        if b.team == viewer { return true; }
+        if self.allied(b.team, viewer) { return true; }
         let d = b.kind.def();
         let cx = cell_from_sub(b.x as i64 * SUB + d.w as i64 * SUB / 2);
         let cz = cell_from_sub(b.z as i64 * SUB + d.h as i64 * SUB / 2);
@@ -1153,15 +1171,15 @@ impl SimWorld {
         for team in 0..self.players.len() {
             let mut sources: Vec<(i32, i32, i32)> = Vec::new();
             for u in self.units.iter().flatten() {
-                if u.team as usize != team { continue; }
+                if !self.allied(u.team, team as u8) { continue; }
                 let base = u.kind.def().sight as i32;
                 let eff = if u.emp_ticks > 0 { (base / 5).max(2) } else if u.jam_ticks > 0 { (base * 3 / 10).max(3) } else { base };
                 sources.push((cell_from_sub(u.x), cell_from_sub(u.z), eff));
             }
             for b in self.buildings.iter().flatten() {
-                if b.team as usize != team || !b.completed() { continue; }
+                if !self.allied(b.team, team as u8) || !b.completed() { continue; }
                 let d = b.kind.def();
-                let eff = if b.emp_ticks > 0 { 2 } else if d.sight >= 18 && self.players[team].brownout { 7 } else { d.sight as i32 };
+                let eff = if b.emp_ticks > 0 { 2 } else if d.sight >= 18 && self.players[b.team as usize].brownout { 7 } else { d.sight as i32 };
                 sources.push((b.x + d.w as i32 / 2, b.z + d.h as i32 / 2, eff));
             }
             self.fog.update(team, self.tick, &sources);

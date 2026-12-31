@@ -1679,6 +1679,8 @@ fn render_minimap_bytes(img: &mut Image, world: &SimWorld, local_team: u8, rig: 
     for b in world.buildings.iter().flatten() {
         if b.team == local_team {
             dot(b.x, b.z, 1, [90, 220, 255]);
+        } else if world.allied(b.team, local_team) {
+            dot(b.x, b.z, 1, [95, 220, 130]);
         } else if fog_map[(b.z.max(0) as usize) * MAP_W + (b.x.max(0) as usize)] != UNSEEN {
             dot(b.x, b.z, 1, [255, 85, 50]);
         }
@@ -1688,6 +1690,8 @@ fn render_minimap_bytes(img: &mut Image, world: &SimWorld, local_team: u8, rig: 
         let gz = cell_from_sub(u.z);
         if u.team == local_team {
             dot(gx, gz, 0, [140, 245, 255]);
+        } else if world.allied(u.team, local_team) {
+            dot(gx, gz, 0, [95, 220, 130]);
         } else if world.unit_visible_to(u, local_team) {
             dot(gx, gz, 0, [255, 115, 60]);
         }

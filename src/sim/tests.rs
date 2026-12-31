@@ -436,3 +436,24 @@ fn local_match_ends_when_one_seat_remains() {
     assert!(sim.game_over);
     assert_eq!(sim.winner, Some(2));
 }
+
+#[test]
+fn alliance_seats_share_visibility_and_victory() {
+    use crate::sim::seats::LocalOpponent;
+    let cfg = super::MatchConfig::default();
+    let mut world = SimWorld::new_with_opponents(cfg, &[LocalOpponent {
+        faction: Faction::HeavyBrigade, difficulty: 1,
+    }]);
+    assert!(!world.set_teams(&[0, 0, 0]));
+    assert!(world.set_teams(&[0, 1, 0]));
+    let ally = world.units.iter().flatten().find(|u| u.team == 2).unwrap().id;
+    assert!(world.unit_visible_to(world.unit(ally).unwrap(), 0));
+    let own = world.units.iter().flatten().find(|u| u.team == 0).unwrap().id;
+    let old = world.unit(own).unwrap().order.clone();
+    world.apply_cmd(0, &Cmd::Attack { units: vec![own], target: ally });
+    assert_eq!(world.unit(own).unwrap().order, old);
+    world.players[1].defeated = true;
+    world.check_victory();
+    assert!(world.game_over);
+    assert!(world.winner.is_some_and(|w| world.allied(w, 2)));
+}
