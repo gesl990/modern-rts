@@ -45,3 +45,6 @@ jobs:
       - name: Run rally point regression test
         if: github.ref == 'refs/heads/main'
         run: cargo test --locked --lib rally_points_require_owned_completed_producers
+      - name: Run double-click selection test
+        if: github.ref == 'refs/heads/main'
+        run: cargo test --locked --lib double_click_same_kind_selection
