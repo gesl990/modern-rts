@@ -1,6 +1,7 @@
 //! 全中文战术指挥界面：主菜单（3D 实景背景）、单人遭遇战、局域网大厅、战术 HUD（图标卡/队列/小地图/命令栏）。
 
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
+use bevy::ecs::system::SystemParam;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui_widgets::{Activate, Button};
@@ -179,10 +180,28 @@ struct GameOverPanel;
 
 #[derive(Component)]
 struct NoticeText;
+#[derive(Component)]
+struct NoticePanel;
 
 #[derive(Resource, Default)]
 struct BattleNotices {
     entries: std::collections::VecDeque<(String, f64)>,
+}
+
+impl BattleNotices {
+    fn push(&mut self, message: &str, now: f64) {
+        if self.entries.iter().any(|(m, expiry)| m == message && *expiry > now + 2.5) { return; }
+        self.entries.push_back((message.to_string(), now + 4.0));
+        while self.entries.len() > 3 { self.entries.pop_front(); }
+    }
+}
+
+#[derive(SystemParam)]
+struct UiContext<'w> {
+    pending_match: Res<'w, PendingMatch>,
+    rig: Res<'w, CameraRig>,
+    notices: ResMut<'w, BattleNotices>,
+    time: Res<'w, Time<bevy::time::Real>>,
 }
 
 #[derive(Component)]
@@ -970,7 +989,7 @@ fn enter_hud_ui(
             },
             BackgroundColor(Color::srgba(0.02, 0.05, 0.07, 0.78)),
             Pickable::IGNORE,
-            NoticeText,
+            NoticePanel,
         )).with_child(text("", 14.0, AMBER).insert(NoticeText));
 
         // Game over overlay
@@ -1240,6 +1259,7 @@ fn update_battle_notices(
     sim: Option<Res<GameSim>>,
     mut notices: ResMut<BattleNotices>,
     mut text_query: Query<&mut Text, With<NoticeText>>,
+    mut panels: Query<&mut Node, With<NoticePanel>>,
 ) {
     let Some(sim) = sim else { return };
     let now = time.elapsed_secs_f64();
@@ -1255,11 +1275,12 @@ fn update_battle_notices(
             SimEvent::ReconPulse { team, .. } if *team == sim.local_team => "侦察技能已释放",
             _ => continue,
         };
-        if notices.entries.iter().any(|(m, expiry)| m == message && *expiry > now + 2.5) { continue; }
-        notices.entries.push_back((message.to_string(), now + 4.0));
-        while notices.entries.len() > 3 { notices.entries.pop_front(); }
+        notices.push(message, now);
     }
     let message = notices.entries.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>().join("\n");
+    for mut panel in &mut panels {
+        panel.display = if message.is_empty() { Display::None } else { Display::Flex };
+    }
     for mut label in &mut text_query {
         if label.0 != message { label.0 = message.clone(); }
     }
@@ -1318,8 +1339,7 @@ fn on_ui_action(
     mut controls: ResMut<MatchControls>,
     mut next_phase: ResMut<NextState<AppPhase>>,
     settings: Res<GameSettings>,
-    pending_match: Res<PendingMatch>,
-    rig: Res<CameraRig>,
+    mut context: UiContext,
     mut local_sel: ResMut<LocalSelection>,
     mut pending: ResMut<crate::session::PendingCmds>,
     mut build: ResMut<BuildPlacement>,
@@ -1338,11 +1358,11 @@ fn on_ui_action(
             let mut fallback = Vec::new();
             for i in 0..s.world.players.len() {
                 let d = if i == s.local_team as usize { None }
-                    else if i < 2 { pending_match.config.ai_enabled[i].then_some(pending_match.config.difficulty.min(2)) }
-                    else { pending_match.extra_opponents.get(i-2).map(|o| o.difficulty.min(2)) };
+                    else if i < 2 { context.pending_match.config.ai_enabled[i].then_some(context.pending_match.config.difficulty.min(2)) }
+                    else { context.pending_match.extra_opponents.get(i-2).map(|o| o.difficulty.min(2)) };
                 fallback.push(d);
             }
-            let camera = [rig.target.x, rig.target.y, rig.target.z, rig.yaw, rig.zoom];
+            let camera = [context.rig.target.x, context.rig.target.y, context.rig.target.z, context.rig.yaw, context.rig.zoom];
             controls.message = match crate::saves::save(&s.world, s.local_team, fallback, camera) {
                 Ok(()) => "快速存档已保存。".into(), Err(e) => e,
             };
@@ -1537,7 +1557,23 @@ fn on_ui_action(
             aim.0 = if aim.0 == Some(*p) { None } else { Some(*p) };
             build.0 = None;
         }
-        UiAction::QueueUnit(uk) => { pending.0.push(Cmd::QueueUnit { unit: *uk }); }
+        UiAction::QueueUnit(uk) => {
+            if let Some(s) = sim.as_ref() {
+                let p = &s.world.players[s.local_team as usize];
+                let d = uk.def();
+                let reason = if !d.producers.iter().any(|&k| s.world.has_completed_building(s.local_team, k)) {
+                    Some("需要已完成的生产建筑")
+                } else if p.energy < d.cost_e as i64 || p.compute < d.cost_c as i64 {
+                    Some("能源或算力不足")
+                } else { None };
+                if let Some(reason) = reason {
+                    let now = context.time.elapsed_secs_f64();
+                    context.notices.push(reason, now);
+                    return;
+                }
+            }
+            pending.0.push(Cmd::QueueUnit { unit: *uk });
+        }
         UiAction::CancelSlot { building_id, slot } => { pending.0.push(Cmd::CancelQueue { building_id: *building_id, slot: *slot as u32 }); }
         UiAction::OrderStop => {
             if let Some(sim) = &sim {
