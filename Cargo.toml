@@ -24,6 +24,9 @@ serde_json = "1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 
+[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
+arboard = { version = "3", default-features = false }
+
 # Android CI enables bevy's `android-native-activity` feature on the networked CI
 # runner prior to `cargo ndk` cross-compilation (keeps offline dev lockfiles lean).
 
