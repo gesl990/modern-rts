@@ -74,6 +74,7 @@ pub struct GameSim {
     pub local_team: u8,
     pub accum: f32,
     pub carry_cmds: Vec<Cmd>,
+    pub ai_batches: Vec<(u8, Vec<Cmd>)>,
     pub alpha: f32, // interpolation factor between prev_x and x (0..1)
     pub events: Vec<SimEvent>, // events produced during the latest render frame
     pub mode: MatchMode,
@@ -144,6 +145,7 @@ impl Plugin for SessionPlugin {
             .init_resource::<OrderMode>()
             .init_resource::<CameraRig>()
             .init_resource::<FrameSimEvents>()
+            .init_resource::<crate::commanders::CloudCommanders>()
             .add_systems(Update, (lan_pump_system, sim_step_system).chain().run_if(in_state(AppPhase::Match)));
     }
 }
@@ -160,12 +162,15 @@ fn sim_step_system(
     mut pending: ResMut<PendingCmds>,
     mut lan: Option<ResMut<LanSessionResource>>,
     mut frame_events: ResMut<FrameSimEvents>,
+    mut commanders: ResMut<crate::commanders::CloudCommanders>,
 ) {
     frame_events.0.clear();
     sim.events.clear();
 
     match sim.mode {
         MatchMode::SinglePlayer => {
+            let batches = commanders.poll(&mut sim.world);
+            sim.ai_batches.extend(batches);
             sim.accum = (sim.accum + time.delta().as_secs_f32()).min(0.25);
             sim.carry_cmds.extend(std::mem::take(&mut pending.0));
             let mut guard = 0;
@@ -173,6 +178,9 @@ fn sim_step_system(
                 guard += 1;
                 let mut inputs = vec![Vec::new(); sim.world.players.len()];
                 inputs[sim.local_team as usize] = std::mem::take(&mut sim.carry_cmds);
+                for (team, cmds) in sim.ai_batches.drain(..) {
+                    if let Some(input) = inputs.get_mut(team as usize) { input.extend(cmds); }
+                }
                 sim.world.step(&inputs);
                 let evs = sim.world.drain_events();
                 frame_events.0.extend(evs.clone());

@@ -34,6 +34,7 @@ pub enum MenuPage {
     Home,
     Single,
     Opponents,
+    Commanders,
     Lan,
     Help,
 }
@@ -44,6 +45,10 @@ pub struct MenuState {
     pub faction: Faction,
     pub opponent_faction: Faction,
     pub extra_opponents: Vec<LocalOpponent>,
+    pub commanders: Vec<crate::commanders::CommanderConfig>,
+    pub commander_seat: usize,
+    pub commander_select_all: bool,
+    pub commander_revision: u64,
     pub map_id: usize,
     pub difficulty: u8,
     pub port_str: String,
@@ -60,6 +65,10 @@ impl Default for MenuState {
             faction: Faction::HeavyBrigade,
             opponent_faction: Faction::Swarm,
             extra_opponents: Vec::new(),
+            commanders: vec![Default::default(); MAX_SEATS - 1],
+            commander_seat: 0,
+            commander_select_all: false,
+            commander_revision: 0,
             map_id: 0,
             difficulty: 1,
             port_str: DEFAULT_LAN_PORT.to_string(),
@@ -93,6 +102,9 @@ pub enum UiAction {
     ToggleOpponentFaction(usize),
     CycleOpponentDifficulty(usize),
     FocusField(u8),
+    PickCommander(usize),
+    CycleProvider,
+    ClearCommanderField(u8),
     StartSingle,
     LanHost,
     LanDiscover,
@@ -169,7 +181,7 @@ impl Plugin for GameUiPlugin {
             .add_systems(OnExit(AppPhase::Menu), cleanup_menu_despawn)
             .add_systems(OnExit(AppPhase::Match), exit_hud_ui)
             .add_systems(Update, button_hover_feedback)
-            .add_systems(Update, (menu_lan_pump, menu_text_field_input, menu_rebuild_driver, watch_lan_auto_start).chain().run_if(in_state(AppPhase::Menu)))
+            .add_systems(Update, (menu_lan_pump, menu_text_field_input, commander_text_input, menu_rebuild_driver, watch_lan_auto_start).chain().run_if(in_state(AppPhase::Menu)))
             .add_systems(OnEnter(AppPhase::Match), enter_hud_ui)
             .add_systems(Update, (update_hud_tab, update_hud_texts, update_hud_cards, update_queue_chips, update_sel_icon, minimap_click, hud_shortcut_buttons_guard).chain().run_if(in_state(AppPhase::Match)));
     }
@@ -275,7 +287,7 @@ fn menu_text_field_input(keys: Res<ButtonInput<KeyCode>>, mut ms: ResMut<MenuSta
 
 fn menu_signature(ms: &MenuState, lan: Option<&LanSessionResource>) -> String {
     let mut s = format!("{:?}|{:?}|{:?}|{}|{}|{}|{}|{}|{:?}|{}|", ms.page, ms.faction, ms.opponent_faction, ms.map_id, ms.difficulty, ms.port_str, ms.ip_str, ms.name_str, ms.focus, ms.note);
-    s.push_str(&format!("{:?}|", ms.extra_opponents));
+    s.push_str(&format!("{:?}|{}|{}|", ms.extra_opponents, ms.commander_seat, ms.commander_revision));
     if let Some(l) = lan {
         let m = &l.0;
         s.push_str(&format!("{:?}|{}|{}|{}|{}|{}|", m.phase, m.status, m.peer_name, m.rooms.len(), m.client_ready, m.my_faction as u8));
@@ -341,6 +353,7 @@ fn build_menu_ui(p: &mut ChildSpawnerCommands, ms: &MenuState, lan: Option<&LanS
             MenuPage::Home => page_home(panel, icons),
             MenuPage::Single => page_single(panel, ms, icons),
             MenuPage::Opponents => page_opponents(panel, ms),
+            MenuPage::Commanders => page_commanders(panel, ms),
             MenuPage::Lan => page_lan(panel, ms, lan, icons),
             MenuPage::Help => page_help(panel),
         }
@@ -525,8 +538,94 @@ fn page_opponents(p: &mut ChildSpawnerCommands, ms: &MenuState) {
         p.spawn(btn_base(UiAction::AddOpponent, 190.0, 40.0, false))
             .with_child(text("添加人机", 15.0, CYAN));
     }
+    p.spawn(btn_base(UiAction::GoPage(MenuPage::Commanders), 220.0, 40.0, false))
+        .with_child(text("配置各席 AI 模型", 15.0, CYAN));
     p.spawn(btn_base(UiAction::GoPage(MenuPage::Single), 190.0, 40.0, true))
         .with_child(text("返回遭遇战配置", 15.0, TEXT_MAIN));
+}
+
+fn page_commanders(p: &mut ChildSpawnerCommands, ms: &MenuState) {
+    p.spawn(bold_text("人机模型控制台", 20.0, CYAN));
+    p.spawn(text("按席位配置。密钥仅保留在本次运行内存中。启用后会向所选服务发送该席位可见的战场信息。", 14.0, TEXT_DIM))
+        .insert(Node { max_width: px(480.0), ..default() });
+    p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(6.0), ..default() }).with_children(|row| {
+        for i in 0..=ms.extra_opponents.len() {
+            row.spawn(btn_base(UiAction::PickCommander(i), 88.0, 36.0, ms.commander_seat == i))
+                .with_child(text(format!("人机 {}", i + 1), 13.0, TEXT_MAIN));
+        }
+    });
+    let config = &ms.commanders[ms.commander_seat];
+    p.spawn(btn_base(UiAction::CycleProvider, 220.0, 38.0, true))
+        .with_child(text(format!("服务 · {}  ›", config.label()), 14.0, CYAN));
+    if config.provider != crate::commanders::Provider::Local {
+        for (field, label, value) in [
+            (4, "完整 Chat Completions 地址", config.endpoint.clone()),
+            (5, "模型名称", config.model.clone()),
+            (6, "API 密钥", "•".repeat(config.key.chars().count().min(48))),
+        ] {
+            text_input_box(p, field, label, &value, ms.focus == Some(field), 480.0);
+        }
+        p.spawn(text("点击字段编辑。桌面端支持 Ctrl/⌘ + A 全选、Ctrl/⌘ + V 粘贴。千问地址请填写百炼工作空间提供的完整接口地址。", 12.0, TEXT_DIM))
+            .insert(Node { max_width: px(480.0), ..default() });
+        for (field, label) in [(4, "清空地址"), (5, "清空模型"), (6, "删除密钥")] {
+            p.spawn(btn_base(UiAction::ClearCommanderField(field), 130.0, 30.0, false))
+                .with_child(text(label, 12.0, TEXT_DIM));
+        }
+        p.spawn(text("每席约 30 秒请求一次，每局最多 20 次。失败或额度用尽时自动使用本地 AI。接口可能产生费用。", 12.0, AMBER))
+            .insert(Node { max_width: px(480.0), ..default() });
+    }
+    p.spawn(btn_base(UiAction::GoPage(MenuPage::Opponents), 190.0, 38.0, true))
+        .with_child(text("返回人机席位", 14.0, TEXT_MAIN));
+}
+
+fn commander_text_input(
+    mut events: MessageReader<bevy::input::keyboard::KeyboardInput>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut ms: ResMut<MenuState>,
+) {
+    use bevy::input::ButtonState;
+    let modifier = keys.pressed(KeyCode::ControlLeft) || keys.pressed(KeyCode::ControlRight)
+        || keys.pressed(KeyCode::SuperLeft) || keys.pressed(KeyCode::SuperRight);
+    let Some(field @ 4..=6) = ms.focus else { for _ in events.read() {} return; };
+    let seat = ms.commander_seat;
+    let mut changed = false;
+    for event in events.read() {
+        if event.state != ButtonState::Pressed { continue; }
+        if event.key_code == KeyCode::Enter || event.key_code == KeyCode::Escape {
+            ms.focus = None;
+            ms.commander_select_all = false;
+            break;
+        }
+        if modifier && event.key_code == KeyCode::KeyA {
+            ms.commander_select_all = true;
+            continue;
+        }
+        let mut insert = String::new();
+        if modifier && event.key_code == KeyCode::KeyV {
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            if let Ok(mut clipboard) = arboard::Clipboard::new() {
+                if let Ok(value) = clipboard.get_text() { insert = value; }
+            }
+        } else if !modifier {
+            if let Some(value) = &event.text { insert.push_str(value); }
+        }
+        let insert: String = insert.chars().filter(|c| !c.is_control()).collect();
+        if event.key_code != KeyCode::Backspace && insert.is_empty() { continue; }
+        let select_all = ms.commander_select_all;
+        ms.commander_select_all = false;
+        let config = &mut ms.commanders[seat];
+        let target = match field { 4 => &mut config.endpoint, 5 => &mut config.model, _ => &mut config.key };
+        if select_all { target.clear(); }
+        if event.key_code == KeyCode::Backspace {
+            if !select_all { target.pop(); }
+        } else {
+            let limit: usize = if field == 4 { 512 } else if field == 5 { 100 } else { 512 };
+            let remaining = limit.saturating_sub(target.chars().count());
+            target.extend(insert.chars().take(remaining));
+        }
+        changed = true;
+    }
+    if changed { ms.commander_revision = ms.commander_revision.wrapping_add(1); }
 }
 
 fn text_input_box(p: &mut ChildSpawnerCommands, field_id: u8, label: &str, val: &str, focused: bool, w: f32) {
@@ -1062,7 +1161,14 @@ fn on_ui_action(
                 ms.extra_opponents.push(LocalOpponent { faction, difficulty });
             }
         }
-        UiAction::RemoveOpponent(i) => { if *i < ms.extra_opponents.len() { ms.extra_opponents.remove(*i); } }
+        UiAction::RemoveOpponent(i) => {
+            if *i < ms.extra_opponents.len() {
+                ms.extra_opponents.remove(*i);
+                ms.commanders.remove(*i + 1);
+                ms.commanders.push(Default::default());
+                ms.commander_seat = 0;
+            }
+        }
         UiAction::ToggleOpponentFaction(i) => {
             if let Some(o) = ms.extra_opponents.get_mut(*i) {
                 o.faction = if o.faction == Faction::HeavyBrigade { Faction::Swarm } else { Faction::HeavyBrigade };
@@ -1071,7 +1177,24 @@ fn on_ui_action(
         UiAction::CycleOpponentDifficulty(i) => {
             if let Some(o) = ms.extra_opponents.get_mut(*i) { o.difficulty = (o.difficulty + 1) % 3; }
         }
-        UiAction::FocusField(id) => { ms.focus = if ms.focus == Some(*id) { None } else { Some(*id) }; }
+        UiAction::PickCommander(i) => { ms.commander_seat = *i; ms.focus = None; }
+        UiAction::CycleProvider => {
+            let seat = ms.commander_seat;
+            ms.commanders[seat].cycle_provider();
+            ms.focus = None;
+            ms.commander_revision = ms.commander_revision.wrapping_add(1);
+        }
+        UiAction::ClearCommanderField(field) => {
+            let seat = ms.commander_seat;
+            let config = &mut ms.commanders[seat];
+            match field { 4 => config.endpoint.clear(), 5 => config.model.clear(), _ => config.key.clear() }
+            ms.focus = None;
+            ms.commander_revision = ms.commander_revision.wrapping_add(1);
+        }
+        UiAction::FocusField(id) => {
+            ms.focus = if ms.focus == Some(*id) { None } else { Some(*id) };
+            ms.commander_select_all = false;
+        }
         UiAction::StartSingle => {
             let cfg = crate::sim::MatchConfig {
                 map_id: ms.map_id,
@@ -1080,7 +1203,7 @@ fn on_ui_action(
                 difficulty: ms.difficulty,
                 seed: 0x1F_2026_12_29_u64,
             };
-            start_single_match(&mut commands, cfg, ms.extra_opponents.clone(), &settings, &mut next_phase);
+            start_single_match(&mut commands, cfg, ms.extra_opponents.clone(), &ms.commanders, &settings, &mut next_phase);
         }
         UiAction::LanHost => {
             let mut l = match LanManager::start_host(ms.port(), ms.name_str.clone(), 0, ms.faction) {
@@ -1119,6 +1242,7 @@ fn on_ui_action(
         }
         UiAction::LanDisconnect => { commands.remove_resource::<LanSessionResource>(); }
         UiAction::BackToMenu => {
+                commands.insert_resource(crate::commanders::CloudCommanders::default());
                 next_phase.set(AppPhase::Menu);
         }
         UiAction::SelectBuild(bk) => {
@@ -1172,6 +1296,7 @@ fn start_single_match(
     commands: &mut Commands,
     cfg: crate::sim::MatchConfig,
     extra_opponents: Vec<LocalOpponent>,
+    commanders: &[crate::commanders::CommanderConfig],
     settings: &GameSettings,
     next_phase: &mut NextState<AppPhase>,
 ) {
@@ -1184,12 +1309,14 @@ fn start_single_match(
         camera_override: None,
     };
     let (world, rig) = crate::session::create_world_for_match(&pm, settings);
+    commands.insert_resource(crate::commanders::CloudCommanders::new(commanders, &world));
     commands.insert_resource(pm);
     commands.insert_resource(GameSim {
         world,
         local_team: 0,
         accum: 0.0,
         carry_cmds: Vec::new(),
+        ai_batches: Vec::new(),
         events: Vec::new(),
         alpha: 0.0,
         mode: MatchMode::SinglePlayer,
@@ -1229,6 +1356,7 @@ fn watch_lan_auto_start(
             local_team,
             accum: 0.0,
             carry_cmds: Vec::new(),
+        ai_batches: Vec::new(),
             events: Vec::new(),
             alpha: 0.0,
             mode: MatchMode::Lan,

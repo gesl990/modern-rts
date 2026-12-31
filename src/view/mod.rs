@@ -365,6 +365,7 @@ fn ensure_game_sim(
             local_team: pm.local_team,
             accum: 0.0,
             carry_cmds: Vec::new(),
+            ai_batches: Vec::new(),
             events: Vec::new(),
             alpha: 0.0,
             mode: pm.mode,

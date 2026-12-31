@@ -4,6 +4,7 @@
 pub mod assets;
 pub mod audio;
 pub mod core;
+pub mod commanders;
 pub mod input;
 pub mod net;
 pub mod rules;
@@ -136,6 +137,7 @@ fn autostart_for_dev(
         local_team,
         accum: 0.0,
         carry_cmds: Vec::new(),
+        ai_batches: Vec::new(),
         events: Vec::new(),
         alpha: 0.0,
         mode: MatchMode::SinglePlayer,

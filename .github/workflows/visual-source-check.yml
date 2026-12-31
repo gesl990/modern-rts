@@ -2,7 +2,7 @@ name: Visual Source Check
 
 on:
   push:
-    branches: [ 'feature/visual-foundation', 'feature/local-multi-ai' ]
+    branches: [ 'feature/visual-foundation', 'feature/local-multi-ai', 'feature/ai-commanders' ]
   workflow_dispatch:
 
 jobs:
@@ -24,3 +24,6 @@ jobs:
       - name: Run local multi-seat regression tests
         if: github.ref == 'refs/heads/feature/local-multi-ai'
         run: cargo test --locked --lib local_
+      - name: Run model commander tests
+        if: github.ref == 'refs/heads/feature/ai-commanders'
+        run: cargo test --locked --lib commanders::tests
