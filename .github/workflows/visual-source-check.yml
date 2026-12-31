@@ -1,0 +1,23 @@
+name: Visual Source Check
+
+on:
+  push:
+    branches: [ 'feature/visual-foundation' ]
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev \
+            libx11-xcb-dev libxrandr-dev libxcursor-dev libxi-dev pkg-config
+      - name: Check Rust library
+        run: cargo check --locked --lib

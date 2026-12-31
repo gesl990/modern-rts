@@ -745,6 +745,53 @@ pub fn building_model(kind: BuildingKind, team: u8) -> ModelSpec {
         }
     }
 
+    // Architectural detailing for the civilian-industrial surfaces of the
+    // command and production buildings. Keep all additions inside the base.
+    let glazing = [0.15, 0.24, 0.29];
+    let frame = [0.36, 0.40, 0.42];
+    let roof_panel = [0.29, 0.33, 0.35];
+    if matches!(kind, BuildingKind::BrigadeHq | BuildingKind::SwarmHive) {
+        let edge = if kind == BuildingKind::BrigadeHq { 1.06 } else { 1.11 };
+        for side in [-1.0_f32, 1.0] {
+            for i in 0..5 {
+                let z = -0.70 + i as f32 * 0.35;
+                parts.push(b(glazing, [side * edge, 0.46, z], [0.025, 0.20, 0.27]));
+                parts.push(b(frame, [side * (edge + 0.018), 0.58, z], [0.055, 0.035, 0.30]));
+                parts.push(b(dark_concrete, [side * (edge + 0.018), 0.34, z], [0.045, 0.035, 0.30]));
+            }
+        }
+        // Segmented parapet and roof seams make the broad base readable.
+        for side in [-1.0_f32, 1.0] {
+            parts.push(b(roof_panel, [side * (edge - 0.05), 0.72, 0.0], [0.045, 0.08, 1.95]));
+        }
+    }
+    if matches!(kind, BuildingKind::ArmorFactory | BuildingKind::DroneAssembly | BuildingKind::AeroHive) {
+        let sx = span * 0.90;
+        for side in [-1.0_f32, 1.0] {
+            for i in 0..4 {
+                let z = 0.15 + (i as f32 - 1.5) * sx * 0.19;
+                parts.push(b(glazing, [side * (sx * 0.5 + 0.012), 0.57, z], [0.03, 0.19, sx * 0.15]));
+                parts.push(b(frame, [side * (sx * 0.5 + 0.025), 0.69, z], [0.055, 0.035, sx * 0.17]));
+            }
+            parts.push(b(roof_panel, [side * sx * 0.46, 0.93, 0.15], [0.045, 0.07, sx * 0.82]));
+        }
+        for x in [-0.32_f32, 0.32] {
+            parts.push(b(GUNMETAL, [x * sx, 0.96, 0.43], [sx * 0.18, 0.12, sx * 0.17]));
+            for i in 0..3 {
+                parts.push(b(frame, [x * sx, 1.03, 0.43 + (i as f32 - 1.0) * sx * 0.045], [sx * 0.15, 0.025, sx * 0.018]));
+            }
+        }
+    }
+    if matches!(kind, BuildingKind::ComputeCenter | BuildingKind::EdgeCompute) {
+        for side in [-1.0_f32, 1.0] {
+            for i in 0..5 {
+                let z = (i as f32 - 2.0) * span * 0.15;
+                parts.push(b(roof_panel, [side * (span * 0.44 + 0.012), 0.57, z], [0.035, 0.50, span * 0.10]));
+                parts.push(b(frame, [side * (span * 0.44 + 0.03), 0.79, z], [0.04, 0.035, span * 0.10]));
+            }
+        }
+    }
+
     ModelSpec { parts, turret_offset, turret_parts, rotors, hover_y: 0.0 }
 }
 
