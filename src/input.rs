@@ -7,7 +7,7 @@ use crate::rules::defs::{is_mcv, BuildingKind, WeaponKind};
 use crate::rules::orders::Cmd;
 use crate::session::{
     issue_group_move, AppPhase, BuildPlacement, CameraRig, GameSim, LocalSelection,
-    OrderMode, PendingCmds, SelectionMode, SupportAim, ControlGroups,
+    OrderMode, PendingCmds, SelectionMode, SupportAim, ControlGroups, MatchControls,
 };
 
 pub mod layout {
@@ -200,6 +200,7 @@ fn keyboard_camera_and_shortcuts(
     mut build: ResMut<BuildPlacement>,
     mut aim: ResMut<SupportAim>,
     mut mode: ResMut<OrderMode>,
+    mut controls: ResMut<MatchControls>,
 ) {
     let selected_has_units = sim.as_ref().map_or(false, |s| {
         local_sel.0.iter().any(|&id| s.world.unit(id).map_or(false, |u| u.team == s.local_team && u.hp > 0))
@@ -279,6 +280,29 @@ fn keyboard_camera_and_shortcuts(
         if !mcvs.is_empty() { pending.0.push(Cmd::DeployMcv { units: mcvs }); }
     }
 
+    // Space: focus the camera on the local headquarters.
+    if keys.just_pressed(KeyCode::Space) {
+        if let Some(s) = sim.as_ref() {
+            let hq = crate::rules::defs::hq_for_faction(s.world.players[s.local_team as usize].faction);
+            let hq_id = s.world.buildings.iter().flatten()
+                .find(|b| b.team == s.local_team && b.hp > 0 && b.kind == hq)
+                .map(|b| b.id);
+            if let Some((x, z)) = hq_id.and_then(|id| s.world.entity_center(id)) {
+                rig.target = Vec3::new(x as f32 / crate::core::SUB as f32, 0.0, z as f32 / crate::core::SUB as f32);
+            }
+        }
+    }
+
+    // Escape: cancel placement / targeting / order mode first, otherwise toggle the pause menu.
+    if keys.just_pressed(KeyCode::Escape) {
+        if build.0.is_some() || aim.0.is_some() || mode.0 != SelectionMode::Normal {
+            build.0 = None;
+            aim.0 = None;
+            mode.0 = SelectionMode::Normal;
+        } else {
+            controls.open = !controls.open;
+        }
+    }
 }
 
 fn pointer_and_touch_input(
@@ -298,6 +322,8 @@ fn pointer_and_touch_input(
     mut hover: ResMut<HoverCell>,
     mut drag: ResMut<DragBox>,
     keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+    mut last_click: Local<Option<(Vec2, f64)>>,
 ) {
     let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
     let Ok(window) = windows.single() else { return };
@@ -383,7 +409,20 @@ fn pointer_and_touch_input(
     if let Some(cur) = window.cursor_position() {
         if mouse.just_pressed(MouseButton::Left) {
             if !layout::ui_blocks_point(cur, ww, wh) {
-                if build.0.is_some() || aim.0.is_some() {
+                let now = time.elapsed_secs_f64();
+                let plain_click = build.0.is_none() && aim.0.is_none() && mode.0 == SelectionMode::Normal;
+                let is_double = plain_click && last_click.is_some_and(|(p, t)| now - t < 0.35 && (cur - p).length() < 8.0);
+                *last_click = if !plain_click || is_double { None } else { Some((cur, now)) };
+                if is_double {
+                    // Double-click selects every alive friendly entity of the clicked kind.
+                    if let Some(g) = screen_to_ground(cam, gt, cur, 0.0) {
+                        if let Some(id) = find_entity_near(&sim, g.x, g.z, false) {
+                            let picked = same_kind_selection(&sim.world, sim.local_team, id);
+                            if !picked.is_empty() { local_sel.0 = picked; }
+                        }
+                    }
+                    drag.active = false;
+                } else if build.0.is_some() || aim.0.is_some() {
                     // Desktop build / support-skill placement happens on left click on the map.
                     if let Some(g) = screen_to_ground(cam, gt, cur, 0.0) {
                         if let Some((cmd, keep_build)) = plan_build_or_power_command(&sim.world, sim.local_team, build.0, aim.0, g.x, g.z, shift) {
@@ -466,6 +505,24 @@ fn handle_select_at(x: f32, z: f32, additive: bool, sim: &GameSim, local_sel: &m
             else { local_sel.0.push(id); }
         } else { local_sel.0 = vec![id]; }
     } else if !additive { local_sel.0.clear(); }
+}
+
+/// Double-click same-kind selection: units match units, buildings match buildings,
+/// only alive friendly entities; an enemy or unknown id selects nothing.
+pub fn same_kind_selection(world: &crate::sim::SimWorld, local_team: u8, id: u32) -> Vec<u32> {
+    if let Some(u) = world.unit(id).filter(|u| u.team == local_team && u.hp > 0) {
+        let kind = u.kind;
+        return world.units.iter().flatten()
+            .filter(|o| o.team == local_team && o.hp > 0 && o.kind == kind)
+            .map(|o| o.id).collect();
+    }
+    if let Some(b) = world.building(id).filter(|b| b.team == local_team && b.hp > 0) {
+        let kind = b.kind;
+        return world.buildings.iter().flatten()
+            .filter(|o| o.team == local_team && o.hp > 0 && o.kind == kind)
+            .map(|o| o.id).collect();
+    }
+    Vec::new()
 }
 
 /// Pure planner shared by desktop mouse click and touch tap for placement/support skills.
@@ -605,5 +662,30 @@ mod input_planner_tests {
             plan_touch_tap(&world, 0, &[uid], 41.0, 43.0, true, false),
             TouchTapPlan::ContextOrder { gx: 41.0, gz: 43.0, force_attack: true }
         );
+    }
+
+    #[test]
+    fn double_click_same_kind_selection_covers_friendly_entities_only() {
+        let world = SimWorld::new(MatchConfig::default());
+        let unit = world.units.iter().flatten()
+            .find(|u| u.team == 0 && u.hp > 0)
+            .expect("initial world has team 0 units");
+        let picked = same_kind_selection(&world, 0, unit.id);
+        let expected: Vec<u32> = world.units.iter().flatten()
+            .filter(|u| u.team == 0 && u.hp > 0 && u.kind == unit.kind)
+            .map(|u| u.id).collect();
+        assert_eq!(picked, expected);
+        assert!(picked.contains(&unit.id));
+
+        if let Some(enemy) = world.units.iter().flatten().find(|u| u.team != 0) {
+            assert!(same_kind_selection(&world, 0, enemy.id).is_empty());
+        }
+        assert!(same_kind_selection(&world, 0, 999_999).is_empty());
+
+        if let Some(building) = world.buildings.iter().flatten().find(|b| b.team == 0 && b.hp > 0) {
+            let picked = same_kind_selection(&world, 0, building.id);
+            assert!(picked.contains(&building.id));
+            assert!(picked.iter().all(|&id| world.building(id).is_some()));
+        }
     }
 }
