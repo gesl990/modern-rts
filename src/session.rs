@@ -34,6 +34,7 @@ pub enum MatchMode {
 pub enum SelectionMode {
     Normal,
     AttackMove,
+    Rally,
 }
 
 #[derive(Resource, Clone)]

@@ -2,7 +2,7 @@ name: Visual Source Check
 
 on:
   push:
-    branches: [ 'feature/visual-foundation', 'feature/local-multi-ai', 'feature/ai-commanders', 'feature/lan-ai-seats', 'feature/map-geography', 'feature/model-surfaces', 'feature/allied-seats', 'feature/match-controls' ]
+    branches: [ 'main', 'feature/visual-foundation', 'feature/local-multi-ai', 'feature/ai-commanders', 'feature/lan-ai-seats', 'feature/map-geography', 'feature/model-surfaces', 'feature/allied-seats', 'feature/match-controls' ]
   workflow_dispatch:
 
 jobs:
@@ -42,3 +42,6 @@ jobs:
       - name: Run battle statistics tests
         if: github.ref == 'refs/heads/feature/match-controls'
         run: cargo test --locked --lib battle_stats_
+      - name: Run rally point regression test
+        if: github.ref == 'refs/heads/main'
+        run: cargo test --locked --lib rally_points_require_owned_completed_producers

@@ -134,6 +134,7 @@ pub enum UiAction {
     OrderStop,
     OrderHold,
     OrderAttackMove,
+    OrderRally,
     OrderDeploy,
     OrderRepair,
     OrderSell,
@@ -926,6 +927,7 @@ fn enter_hud_ui(
                 cmds.spawn(btn_base(UiAction::OrderHold, 76.0, 27.0, false)).with_child(text("驻守(H)", 12.0, TEXT_MAIN));
                 cmds.spawn(btn_base(UiAction::OrderDeploy, 76.0, 27.0, false)).with_child(text("展开(D)", 11.5, AMBER));
                 cmds.spawn(btn_base(UiAction::OrderRepair, 76.0, 27.0, false)).with_child(text("维修", 11.5, TEXT_MAIN));
+                cmds.spawn(btn_base(UiAction::OrderRally, 76.0, 27.0, false)).with_child(text("集结点", 11.5, CYAN));
                 cmds.spawn(btn_base(UiAction::OrderSell, 76.0, 27.0, false)).with_child(text("出售", 11.5, RED_WARN));
                 cmds.spawn(btn_base(UiAction::SelectAllArmy, 76.0, 27.0, false)).with_child(text("全选兵", 11.5, CYAN));
             });
@@ -1068,6 +1070,8 @@ fn update_hud_texts(
         format!("放置模式：{} — 在己方建筑半径内点击地面放置（绿色可建，红色受阻），右键取消", bk.def().name_zh)
     } else if let Some(s) = aim.0 {
         format!("瞄准模式：{} — 点击地图任意位置释放，右键取消", if s == 0 { "电磁脉冲 EMP" } else { "侦察脉冲" })
+    } else if mode.0 == SelectionMode::Rally {
+        "集结点模式：点击地图设置所选生产建筑的出兵位置，Esc 取消".into()
     } else if mode.0 == SelectionMode::AttackMove {
         "攻击移动模式：左键点击目标位置，部队沿途迎击敌军（Esc 取消）".into()
     } else {
@@ -1561,10 +1565,12 @@ fn on_ui_action(
                 next_phase.set(AppPhase::Menu);
         }
         UiAction::SelectBuild(bk) => {
+            mode.0 = SelectionMode::Normal;
             build.0 = if build.0 == Some(*bk) { None } else { Some(*bk) };
             aim.0 = None;
         }
         UiAction::SelectSkill(p) => {
+            mode.0 = SelectionMode::Normal;
             aim.0 = if aim.0 == Some(*p) { None } else { Some(*p) };
             build.0 = None;
         }
@@ -1598,7 +1604,23 @@ fn on_ui_action(
                 if !ids.is_empty() { pending.0.push(Cmd::Hold { units: ids }); }
             }
         }
-        UiAction::OrderAttackMove => { mode.0 = SelectionMode::AttackMove; }
+        UiAction::OrderAttackMove => {
+            build.0 = None;
+            aim.0 = None;
+            mode.0 = SelectionMode::AttackMove;
+        }
+        UiAction::OrderRally => {
+            if let Some(s) = sim.as_ref() {
+                if !crate::input::rally_commands(s, &local_sel, 1.0, 1.0).is_empty() {
+                    build.0 = None;
+                    aim.0 = None;
+                    mode.0 = SelectionMode::Rally;
+                } else {
+                    let now = context.time.elapsed_secs_f64();
+                    context.notices.push("请先选择已完成的生产建筑", now);
+                }
+            }
+        }
         UiAction::OrderDeploy => {
             if let Some(sim) = &sim {
                 let mcvs: Vec<u32> = local_sel.0.iter().copied().filter(|&id| sim.world.unit(id).map_or(false, |u| crate::rules::defs::is_mcv(u.kind))).collect();

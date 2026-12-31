@@ -135,6 +135,17 @@ fn find_entity_near(sim: &GameSim, x: f32, z: f32, own_only: bool) -> Option<u32
     None
 }
 
+/// Rally points belong to completed production buildings owned by the player.
+pub fn rally_commands(sim: &GameSim, selection: &LocalSelection, gx: f32, gz: f32) -> Vec<Cmd> {
+    let faction = sim.world.players[sim.local_team as usize].faction;
+    let x = (gx as i32).clamp(1, crate::core::MAP_W as i32 - 2);
+    let z = (gz as i32).clamp(1, crate::core::MAP_H as i32 - 2);
+    selection.0.iter().copied().filter(|&id| {
+        sim.world.building(id).is_some_and(|b| b.team == sim.local_team && b.completed()
+            && crate::rules::defs::UnitKind::for_faction(faction).iter().any(|k| k.def().producers.contains(&b.kind)))
+    }).map(|building_id| Cmd::SetRally { building_id, x, z }).collect()
+}
+
 fn issue_context_command(sim: &GameSim, local_sel: &LocalSelection, gx: f32, gz: f32, pending: &mut PendingCmds, force_attack: bool) {
     let cx = gx.clamp(0.5, 71.5) as i32;
     let cz = gz.clamp(0.5, 71.5) as i32;
@@ -172,13 +183,8 @@ fn issue_context_command(sim: &GameSim, local_sel: &LocalSelection, gx: f32, gz:
         return;
     }
 
-    // Only own buildings selected -> right click sets rally point on production buildings.
-    for bid in own_buildings {
-        if let Some(b) = sim.world.building(bid) {
-            let done = sim.world.count_buildings(sim.local_team, b.kind, false);
-            let _ = done;
-            pending.0.push(Cmd::SetRally { building_id: bid, x: cx, z: cz });
-        }
+    if !own_buildings.is_empty() {
+        pending.0.extend(rally_commands(sim, local_sel, gx, gz));
     }
 }
 
@@ -402,7 +408,12 @@ fn pointer_and_touch_input(
                     // Click select
                     if let Some(g) = screen_to_ground(cam, gt, cur, 0.0) {
                         
-                        if mode.0 == SelectionMode::AttackMove { issue_context_command(&sim, &local_sel, g.x, g.z, &mut pending, true); mode.0 = SelectionMode::Normal; } else { handle_select_at(g.x, g.z, shift, &sim, &mut local_sel); }
+                        if mode.0 == SelectionMode::Rally {
+                            pending.0.extend(rally_commands(&sim, &local_sel, g.x, g.z));
+                            mode.0 = SelectionMode::Normal;
+                        } else if mode.0 == SelectionMode::AttackMove {
+                            issue_context_command(&sim, &local_sel, g.x, g.z, &mut pending, true); mode.0 = SelectionMode::Normal;
+                        } else { handle_select_at(g.x, g.z, shift, &sim, &mut local_sel); }
                     }
                 } else {
                     let (minx, maxx) = (drag.start.x.min(drag.current.x), drag.start.x.max(drag.current.x));
@@ -541,6 +552,11 @@ fn handle_primary_tap(
         pending.0.push(cmd);
         if !keep_build { build.0 = None; }
         aim.0 = None;
+        return;
+    }
+    if mode.0 == SelectionMode::Rally {
+        pending.0.extend(rally_commands(sim, local_sel, g.x, g.z));
+        mode.0 = SelectionMode::Normal;
         return;
     }
     match plan_touch_tap(&sim.world, sim.local_team, &local_sel.0, g.x, g.z, mode.0 == SelectionMode::AttackMove, attack_ground) {

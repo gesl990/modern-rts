@@ -728,6 +728,11 @@ impl SimWorld {
                 }
             }
             Cmd::SetRally { building_id, x, z } => {
+                if *x < 1 || *z < 1 || *x >= MAP_W as i32 - 1 || *z >= MAP_H as i32 - 1 { return; }
+                let faction = self.players[team as usize].faction;
+                let producer = self.building(*building_id).is_some_and(|b| b.team == team && b.completed()
+                    && UnitKind::for_faction(faction).iter().any(|k| k.def().producers.contains(&b.kind)));
+                if !producer { return; }
                 if let Some(b) = self.buildings.get_mut(*building_id as usize).and_then(|b| b.as_mut()) {
                     if b.team == team {
                         b.rally_x = *x; b.rally_z = *z;

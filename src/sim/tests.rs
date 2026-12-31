@@ -468,3 +468,27 @@ fn battle_stats_count_losses_once() {
     world.cleanup_dead();
     assert_eq!(world.players[0].stats.units_lost, 1);
 }
+
+#[test]
+fn rally_points_require_owned_completed_producers() {
+    let mut world = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let factory = world.spawn_building(BuildingKind::ArmorFactory, 0, 15, 15, true).unwrap();
+    let unfinished = world.spawn_building(BuildingKind::ArmorFactory, 0, 20, 15, false).unwrap();
+    let plant = world.spawn_building(BuildingKind::EnergyPlant, 0, 25, 15, true).unwrap();
+    let original = |w: &SimWorld, id| {
+        let b = w.building(id).unwrap();
+        (b.rally_x, b.rally_z)
+    };
+    let unfinished_before = original(&world, unfinished);
+    let plant_before = original(&world, plant);
+    let factory_before = original(&world, factory);
+    world.apply_cmd(1, &Cmd::SetRally { building_id: factory, x: 30, z: 30 });
+    world.apply_cmd(0, &Cmd::SetRally { building_id: factory, x: -1, z: 30 });
+    assert_eq!(original(&world, factory), factory_before);
+    world.apply_cmd(0, &Cmd::SetRally { building_id: unfinished, x: 30, z: 30 });
+    world.apply_cmd(0, &Cmd::SetRally { building_id: plant, x: 30, z: 30 });
+    assert_eq!(original(&world, unfinished), unfinished_before);
+    assert_eq!(original(&world, plant), plant_before);
+    world.apply_cmd(0, &Cmd::SetRally { building_id: factory, x: 30, z: 30 });
+    assert_eq!(original(&world, factory), (30, 30));
+}

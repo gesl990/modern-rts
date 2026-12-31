@@ -135,6 +135,7 @@ impl Plugin for ViewPlugin {
                 sync_lmrs_and_projectiles,
                 update_fog_overlay,
                 update_selection_rings,
+                update_rally_marker,
                 update_status_rings,
                 spawn_event_fx,
                 advance_fx_system,
@@ -1284,6 +1285,44 @@ fn update_selection_rings(
     }
     for (e, pos) in sel_trans {
         if let Ok(mut t) = transforms.get_mut(e) { t.translation = pos; }
+    }
+}
+
+#[derive(Component)]
+struct RallyMarker;
+
+fn update_rally_marker(
+    sim: Res<GameSim>,
+    selection: Res<LocalSelection>,
+    mut commands: Commands,
+    mut markers: Query<(&mut Transform, &mut Visibility), With<RallyMarker>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let faction = sim.world.players[sim.local_team as usize].faction;
+    let target = selection.0.iter().find_map(|&id| {
+        let b = sim.world.building(id)?;
+        (b.team == sim.local_team && b.completed()
+            && UnitKind::for_faction(faction).iter().any(|k| k.def().producers.contains(&b.kind)))
+            .then_some(Vec3::new(b.rally_x as f32 + 0.5, 0.20, b.rally_z as f32 + 0.5))
+    });
+    if let Ok((mut transform, mut visibility)) = markers.single_mut() {
+        if let Some(pos) = target {
+            transform.translation = pos;
+            *visibility = Visibility::Visible;
+        } else {
+            *visibility = Visibility::Hidden;
+        }
+    } else if let Some(pos) = target {
+        let mesh = ring_mesh_cached(&mut meshes);
+        let material = materials.add(StandardMaterial {
+            base_color: Color::srgb(1.0, 0.75, 0.22),
+            emissive: LinearRgba::new(1.2, 0.65, 0.08, 1.0),
+            unlit: true,
+            ..default()
+        });
+        commands.spawn((RallyMarker, MatchSceneObject, Mesh3d(mesh), MeshMaterial3d(material),
+            Transform::from_translation(pos), Visibility::Visible));
     }
 }
 
