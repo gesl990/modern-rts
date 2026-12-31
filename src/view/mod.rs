@@ -92,6 +92,12 @@ enum FxKind {
 struct FxList(Vec<FxAnim>);
 
 #[derive(Component)]
+struct WaterGlint {
+    origin: Vec3,
+    phase: f32,
+}
+
+#[derive(Component)]
 struct SelRingView;
 
 #[derive(Component)]
@@ -133,6 +139,7 @@ impl Plugin for ViewPlugin {
                 spawn_event_fx,
                 advance_fx_system,
                 spin_radars_and_rotors,
+                animate_water_glints,
                 update_placement_ghost,
                 update_minimap_texture,
             ).chain().run_if(in_state(AppPhase::Match)));
@@ -242,11 +249,43 @@ fn push_quad(pos: &mut Vec<[f32; 3]>, col: &mut Vec<[f32; 4]>, idx: &mut Vec<u32
     idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }
 
+/// A map-space texture adds fine variation between the simulation grid samples.
+/// It is generated once per scene and shared by the entire terrain mesh.
+fn terrain_detail_image(world: &SimWorld) -> Image {
+    const TEXELS_PER_CELL: usize = 8;
+    let w = MAP_W * TEXELS_PER_CELL;
+    let h = MAP_H * TEXELS_PER_CELL;
+    let mut data = vec![255u8; w * h * 4];
+    for z in 0..h {
+        for x in 0..w {
+            let gx = x as f32 / TEXELS_PER_CELL as f32;
+            let gz = z as f32 / TEXELS_PER_CELL as f32;
+            let terrain = world.grid.get_terrain(gx as i32, gz as i32);
+            let broad = smooth_noise(gx * 0.85 + 19.0, gz * 0.85 + 7.0);
+            let grain = (hash2(x as i32, z as i32) & 255) as f32 / 255.0;
+            let strength = match terrain {
+                Terrain::Grass | Terrain::Plain => 1.0,
+                Terrain::Rough | Terrain::Ridge => 1.15,
+                Terrain::Road | Terrain::Urban => 0.65,
+                _ => 0.35,
+            };
+            let value = (244.0 - strength * (26.0 * broad + 15.0 * grain)).clamp(0.0, 255.0) as u8;
+            let i = (z * w + x) * 4;
+            data[i..i + 4].copy_from_slice(&[value, value, value, 255]);
+        }
+    }
+    Image::new(
+        Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+        TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default(),
+    )
+}
+
 fn build_terrain_mesh(world: &SimWorld) -> Mesh {
     let mut pos = Vec::new();
     let mut col = Vec::new();
     let mut idx = Vec::new();
     let mut normals = Vec::<[f32; 3]>::new();
+    let mut uvs = Vec::<[f32; 2]>::new();
     for z in 0..MAP_H as i32 {
         for x in 0..MAP_W as i32 {
             let t = world.grid.get_terrain(x, z);
@@ -263,6 +302,12 @@ fn build_terrain_mesh(world: &SimWorld) -> Mesh {
             push_quad(&mut pos, &mut col, &mut idx, [
                 [xf, y00, zf], [xf, y01, zf + 1.0], [xf + 1.0, y11, zf + 1.0], [xf + 1.0, y10, zf],
             ], terrain_color(world, x, z, t));
+            for [vx, _, vz] in [
+                [xf, y00, zf], [xf, y01, zf + 1.0],
+                [xf + 1.0, y11, zf + 1.0], [xf + 1.0, y10, zf],
+            ] {
+                uvs.push([vx / MAP_W as f32, vz / MAP_H as f32]);
+            }
             // Sample the same height field at shared corners so slopes catch light
             // continuously across cell boundaries.
             for (cx, cz) in [(x, z), (x, z + 1), (x + 1, z + 1), (x + 1, z)] {
@@ -285,6 +330,7 @@ fn build_terrain_mesh(world: &SimWorld) -> Mesh {
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
     mesh.insert_indices(Indices::U32(idx));
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
     mesh
 }
 
@@ -458,6 +504,7 @@ fn setup_match_scene(
     mut rig: ResMut<CameraRig>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
 ) {
     set_viewer_team(sim.local_team);
     let world = &sim.world;
@@ -501,8 +548,10 @@ fn setup_match_scene(
 
     // Static terrain mesh + water plane + bridges + decor
     let terrain_mesh = meshes.add(build_terrain_mesh(world));
+    let terrain_detail = images.add(terrain_detail_image(world));
     let terrain_mat = materials.add(StandardMaterial {
         base_color: Color::WHITE,
+        base_color_texture: Some(terrain_detail),
         // A matte, non-metallic ground response keeps vertex-painted terrain natural
         // while allowing the directional key light to describe slopes and craters.
         perceptual_roughness: 0.92,
@@ -547,14 +596,19 @@ fn setup_match_scene(
                     scale: Vec3::new(1.0, 0.18, 1.0),
                 });
             }
-            if t == Terrain::Road && hash2(x, z) % 3 == 0 {
-                // Asphalt lane dash accent
-                let next_road_z = world.grid.get_terrain(x, z + 1) == Terrain::Road;
-                if next_road_z {
+            if t == Terrain::Road {
+                // Follow the road's actual connections, including east-west
+                // segments. Junctions remain unmarked at their center.
+                let along_x = world.grid.get_terrain(x - 1, z) == Terrain::Road
+                    && world.grid.get_terrain(x + 1, z) == Terrain::Road;
+                let along_z = world.grid.get_terrain(x, z - 1) == Terrain::Road
+                    && world.grid.get_terrain(x, z + 1) == Terrain::Road;
+                if along_x != along_z {
                     static_parts.push(Part {
-                        shape: Shape::Box, color: [0.72, 0.70, 0.50], emissive: 0.0,
-                        pos: Vec3::new(x as f32 + 0.5, 0.015, z as f32 + 0.5), rot: Vec3::ZERO,
-                        scale: Vec3::new(0.08, 0.02, 0.45),
+                        shape: Shape::Box, color: [0.68, 0.64, 0.48], emissive: 0.0,
+                        pos: Vec3::new(x as f32 + 0.5, 0.025, z as f32 + 0.5),
+                        rot: Vec3::ZERO,
+                        scale: if along_x { Vec3::new(0.48, 0.018, 0.055) } else { Vec3::new(0.055, 0.018, 0.48) },
                     });
                 }
             }
@@ -686,17 +740,78 @@ fn setup_match_scene(
         metallic: 0.35,
         ..default()
     });
-    let water_mesh = meshes.add(Cuboid::new(1.0, 0.02, 1.0));
-    let water_root = commands.spawn((Transform::default(), MatchSceneObject)).id();
-    commands.entity(water_root).with_children(|p| {
-        for z in 0..MAP_H as i32 {
-            for x in 0..MAP_W as i32 {
-                if world.grid.get_terrain(x, z) == Terrain::Water {
-                    p.spawn((Mesh3d(water_mesh.clone()), MeshMaterial3d(water_mat.clone()), Transform::from_xyz(x as f32 + 0.5, -0.14, z as f32 + 0.5)));
+    let glint_mesh = meshes.add(Cuboid::new(0.30, 0.006, 0.035));
+    let glint_mat = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.50, 0.75, 0.78, 0.48),
+        alpha_mode: AlphaMode::Blend,
+        perceptual_roughness: 0.25,
+        ..default()
+    });
+    let mut water_pos = Vec::<[f32; 3]>::new();
+    let mut water_col = Vec::<[f32; 4]>::new();
+    let mut water_idx = Vec::<u32>::new();
+    let mut shore_pos = Vec::<[f32; 3]>::new();
+    let mut shore_col = Vec::<[f32; 4]>::new();
+    let mut shore_idx = Vec::<u32>::new();
+    for z in 0..MAP_H as i32 {
+        for x in 0..MAP_W as i32 {
+            if world.grid.get_terrain(x, z) != Terrain::Water { continue; }
+            let xf = x as f32;
+            let zf = z as f32;
+            let seed = hash2(x, z);
+            if seed % 4 == 0 {
+                let origin = Vec3::new(xf + 0.25 + (seed % 50) as f32 * 0.01, -0.115, zf + 0.5);
+                commands.spawn((
+                    Mesh3d(glint_mesh.clone()), MeshMaterial3d(glint_mat.clone()),
+                    Transform::from_translation(origin),
+                    WaterGlint { origin, phase: (seed % 628) as f32 * 0.01 },
+                    MatchSceneObject,
+                ));
+            }
+            // A continuous surface shares one material and draw batch.
+            let base = water_pos.len() as u32;
+            water_pos.extend_from_slice(&[
+                [xf, -0.14, zf], [xf, -0.14, zf + 1.0],
+                [xf + 1.0, -0.14, zf + 1.0], [xf + 1.0, -0.14, zf],
+            ]);
+            water_idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            for (cx, cz) in [(x, z), (x, z + 1), (x + 1, z + 1), (x + 1, z)] {
+                let k = smooth_noise(cx as f32 * 0.65, cz as f32 * 0.65);
+                water_col.push([0.75 + 0.20 * k, 0.80 + 0.15 * k, 0.85 + 0.12 * k, 1.0]);
+            }
+            // Narrow edge highlights follow the actual water boundary.
+            for (dx, dz, p) in [
+                (-1, 0, [[xf, -0.125, zf], [xf, -0.125, zf + 1.0], [xf + 0.055, -0.125, zf + 1.0], [xf + 0.055, -0.125, zf]]),
+                (1, 0, [[xf + 0.945, -0.125, zf], [xf + 0.945, -0.125, zf + 1.0], [xf + 1.0, -0.125, zf + 1.0], [xf + 1.0, -0.125, zf]]),
+                (0, -1, [[xf, -0.125, zf], [xf, -0.125, zf + 0.055], [xf + 1.0, -0.125, zf + 0.055], [xf + 1.0, -0.125, zf]]),
+                (0, 1, [[xf, -0.125, zf + 0.945], [xf, -0.125, zf + 1.0], [xf + 1.0, -0.125, zf + 1.0], [xf + 1.0, -0.125, zf + 0.945]]),
+            ] {
+                let nx = x + dx;
+                let nz = z + dz;
+                if nx < 0 || nz < 0 || nx >= MAP_W as i32 || nz >= MAP_H as i32 { continue; }
+                if !matches!(world.grid.get_terrain(nx, nz), Terrain::Water | Terrain::Bridge) {
+                    let k = smooth_noise(xf * 1.7, zf * 1.7);
+                    push_quad(&mut shore_pos, &mut shore_col, &mut shore_idx, p, [0.19 + k * 0.08, 0.27 + k * 0.08, 0.27 + k * 0.08, 1.0]);
                 }
             }
         }
-    });
+    }
+    if !water_pos.is_empty() {
+        let surface = |positions: Vec<[f32; 3]>, colors: Vec<[f32; 4]>, indices: Vec<u32>| {
+            let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+            let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+            mesh.insert_indices(Indices::U32(indices));
+            mesh
+        };
+        commands.spawn((Mesh3d(meshes.add(surface(water_pos, water_col, water_idx))), MeshMaterial3d(water_mat), Transform::default(), MatchSceneObject));
+        if !shore_pos.is_empty() {
+            let shore_mat = materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.7, ..default() });
+            commands.spawn((Mesh3d(meshes.add(surface(shore_pos, shore_col, shore_idx))), MeshMaterial3d(shore_mat), Transform::default(), MatchSceneObject));
+        }
+    }
 
     // Fog overlay meshes (transparent unlit quads above ground level).
     let fog_unseen_mat = materials.add(StandardMaterial {
@@ -727,6 +842,15 @@ fn setup_match_scene(
 
     // Expose camera override from PM (env demo).
     let _ = &pm;
+}
+
+fn animate_water_glints(time: Res<Time>, mut glints: Query<(&WaterGlint, &mut Transform)>) {
+    let t = time.elapsed_secs();
+    for (glint, mut transform) in &mut glints {
+        let phase = t * 1.6 + glint.phase;
+        transform.translation = glint.origin + Vec3::new(phase.sin() * 0.12, 0.0, 0.0);
+        transform.scale = Vec3::new(0.55 + 0.40 * phase.sin(), 1.0, 0.75 + 0.20 * (phase * 0.7).cos());
+    }
 }
 
 fn teardown_match_scene(

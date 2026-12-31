@@ -27,7 +27,9 @@ pub mod layout {
     pub fn ui_blocks_point(pos: Vec2, win_w: f32, win_h: f32) -> bool {
         if pos.y < TOP_H { return true; }
         if pos.y > win_h - BOTTOM_H { return true; }
-        if pos.x < LEFT_W && pos.y > win_h - LEFT_W - BOTTOM_H { return true; }
+        // Support panel at upper left and minimap at lower left.
+        if pos.x < LEFT_W && pos.y < TOP_H + 160.0 { return true; }
+        if pos.x < LEFT_W && pos.y > win_h - 184.0 { return true; }
         if pos.x > win_w - RIGHT_W { return true; }
         false
     }

@@ -93,6 +93,7 @@ pub enum UiAction {
     LanStartMatch,
     LanDisconnect,
     BackToMenu,
+    SetHudTab(HudTab),
     SelectBuild(BuildingKind),
     SelectSkill(u8),
     QueueUnit(UnitKind),
@@ -113,6 +114,20 @@ enum HudSlot {
     SelTitle, SelStats, SelState,
     GameOverTitle, GameOverSub,
 }
+
+/// Local HUD navigation. Tab selection never enters the simulation.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HudTab {
+    #[default]
+    Buildings,
+    Production,
+}
+
+#[derive(Component, Clone, Copy)]
+struct HudSection(HudTab);
+
+#[derive(Component, Clone, Copy)]
+struct HudTabButton(HudTab);
 
 #[derive(Component, Clone, Copy)]
 enum CardKey {
@@ -139,6 +154,7 @@ impl Plugin for GameUiPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<MenuState>()
             .init_resource::<QueueCacheSig>()
+            .init_resource::<HudTab>()
             .add_observer(on_ui_action)
             .add_systems(Startup, spawn_ui_roots)
             .add_systems(OnEnter(AppPhase::Menu), enter_menu_ui)
@@ -147,7 +163,7 @@ impl Plugin for GameUiPlugin {
             .add_systems(Update, button_hover_feedback)
             .add_systems(Update, (menu_lan_pump, menu_text_field_input, menu_rebuild_driver, watch_lan_auto_start).chain().run_if(in_state(AppPhase::Menu)))
             .add_systems(OnEnter(AppPhase::Match), enter_hud_ui)
-            .add_systems(Update, (update_hud_texts, update_hud_cards, update_queue_chips, update_sel_icon, minimap_click, hud_shortcut_buttons_guard).chain().run_if(in_state(AppPhase::Match)));
+            .add_systems(Update, (update_hud_tab, update_hud_texts, update_hud_cards, update_queue_chips, update_sel_icon, minimap_click, hud_shortcut_buttons_guard).chain().run_if(in_state(AppPhase::Match)));
     }
 }
 
@@ -568,7 +584,9 @@ fn enter_hud_ui(
     hud_roots: Query<Entity, With<HudRoot>>,
     sim: Option<Res<GameSim>>,
     mini: Res<crate::view::MinimapTexture>,
+    mut tab: ResMut<HudTab>,
 ) {
+    *tab = HudTab::Buildings;
     for r in &menu_roots { commands.entity(r).despawn_related::<Children>(); }
     let Ok(hud) = hud_roots.single() else { return };
     commands.entity(hud).despawn_related::<Children>();
@@ -599,30 +617,17 @@ fn enter_hud_ui(
             bar.spawn(btn_base(UiAction::BackToMenu, 108.0, 32.0, false)).with_child(text("退出战场", 13.0, TEXT_MAIN));
         });
 
-        // Left build & support panel
+        // Compact support controls remain separate from the production drawer.
         root.spawn(Node {
             position_type: PositionType::Absolute, left: px(10.0), top: px(layout::TOP_H + 8.0),
-            width: px(layout::LEFT_W - 20.0),
-            flex_direction: FlexDirection::Column, padding: UiRect::all(px(8.0)), border: UiRect::all(px(1.0)), row_gap: px(6.0), ..default()
+            width: px(layout::LEFT_W - 20.0), flex_direction: FlexDirection::Column,
+            padding: UiRect::all(px(8.0)), border: UiRect::all(px(1.0)), row_gap: px(6.0), ..default()
         }).insert(BackgroundColor(BG_PANEL)).insert(BorderColor::all(BORDER)).with_children(|left| {
-            left.spawn(bold_text("基地建造（左键放置）", 13.5, CYAN));
-            left.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: px(4.0), row_gap: px(4.0), ..default() }).with_children(|g| {
-                for &bk in &BuildingKind::for_faction(faction)[1..] {
-                    let bd = bk.def();
-                    g.spawn(btn_base(UiAction::SelectBuild(bk), 92.0, 62.0, false)).insert(CardKey::Build(bk)).with_children(|card| {
-                        card.spawn((ImageNode::new(ib.building(bk)), Node { width: px(29.0), height: px(29.0), ..default() }));
-                        card.spawn(text(format!("{} E{}", bd.short_zh, bd.cost_e), 10.5, TEXT_MAIN));
-                        if bd.cost_c > 0 {
-                            card.spawn(text(format!("需算力 {}", bd.cost_c), 9.0, TEXT_DIM));
-                        }
-                    });
-                }
-            });
-            left.spawn(text("战略支援（点击后瞄准目标区）", 12.5, AMBER)).insert(Node { margin: UiRect::top(px(6.0)), ..default() });
+            left.spawn(bold_text("战略支援", 14.0, AMBER));
             for (p_id, key, name) in [(0u8, "p_emp", "电磁脉冲 EMP"), (1u8, "p_recon", "侦察脉冲")] {
-                left.spawn(btn_base(UiAction::SelectSkill(p_id), 194.0, 48.0, false)).insert(CardKey::Skill(p_id)).with_children(|row| {
+                left.spawn(btn_base(UiAction::SelectSkill(p_id), 194.0, 44.0, false)).insert(CardKey::Skill(p_id)).with_children(|row| {
                     row.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8.0), ..default() }).with_children(|r| {
-                        r.spawn((ImageNode::new(ib.get(key)), Node { width: px(38.0), height: px(38.0), ..default() }));
+                        r.spawn((ImageNode::new(ib.get(key)), Node { width: px(32.0), height: px(32.0), ..default() }));
                         r.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, ..default() }).with_children(|c| {
                             c.spawn(bold_text(name, 12.0, TEXT_MAIN));
                             c.spawn(text("就绪", 10.5, GREEN_OK)).insert(if p_id == 0 { HudSlot::SkillEmp } else { HudSlot::SkillRecon });
@@ -632,29 +637,47 @@ fn enter_hud_ui(
             }
         });
 
-        // Right production panel
+        // Shared right drawer. Tabs keep the battlefield visible and preserve
+        // the existing build/production actions and queue controls.
         root.spawn(Node {
             position_type: PositionType::Absolute, right: px(10.0), top: px(layout::TOP_H + 8.0),
-            width: px(layout::RIGHT_W - 20.0), flex_direction: FlexDirection::Column, padding: UiRect::all(px(8.0)),
-            border: UiRect::all(px(1.0)), row_gap: px(4.0), max_height: px(800.0), ..default()
+            width: px(layout::RIGHT_W - 20.0), flex_direction: FlexDirection::Column,
+            padding: UiRect::all(px(8.0)), border: UiRect::all(px(1.0)), row_gap: px(8.0), ..default()
         }).insert(BackgroundColor(BG_PANEL)).insert(BorderColor::all(BORDER)).with_children(|right| {
-            right.spawn(bold_text("军工生产（点击下单）", 13.5, CYAN));
-            right.spawn(Node { flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap, column_gap: px(4.0), row_gap: px(4.0), ..default() }).with_children(|g| {
-                for &uk in UnitKind::for_faction(faction) {
-                    let ud = uk.def();
-                    g.spawn(btn_base(UiAction::QueueUnit(uk), 114.0, 68.0, false)).insert(CardKey::Unit(uk)).with_children(|card| {
-                        card.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(6.0), ..default() }).with_children(|r| {
-                            r.spawn((ImageNode::new(ib.unit(uk)), Node { width: px(34.0), height: px(34.0), ..default() }));
-                            r.spawn(Node { flex_direction: FlexDirection::Column, align_items: AlignItems::FlexStart, ..default() }).with_children(|c| {
-                                c.spawn(bold_text(ud.short_zh, 11.0, TEXT_MAIN));
-                                c.spawn(text(format!("E{} C{}", ud.cost_e, ud.cost_c), 9.5, TEXT_DIM));
-                            });
-                        });
-                        card.spawn(text(unit_role_short(uk), 9.5, TEXT_DIM));
+            right.spawn(bold_text("基地管理", 15.0, CYAN));
+            right.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(4.0), ..default() }).with_children(|row| {
+                for (tab, label) in [(HudTab::Buildings, "建筑"), (HudTab::Production, "单位")] {
+                    row.spawn(btn_base(UiAction::SetHudTab(tab), 118.0, 34.0, tab == HudTab::Buildings))
+                        .insert(HudTabButton(tab)).with_child(bold_text(label, 14.0, TEXT_MAIN));
+                }
+            });
+            right.spawn((HudSection(HudTab::Buildings), Node {
+                display: Display::Flex, flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap,
+                column_gap: px(4.0), row_gap: px(4.0), ..default()
+            })).with_children(|g| {
+                for &bk in &BuildingKind::for_faction(faction)[1..] {
+                    let bd = bk.def();
+                    g.spawn(btn_base(UiAction::SelectBuild(bk), 118.0, 70.0, false)).insert(CardKey::Build(bk)).with_children(|card| {
+                        card.spawn((ImageNode::new(ib.building(bk)), Node { width: px(30.0), height: px(30.0), ..default() }));
+                        card.spawn(text(format!("{} E{}", bd.short_zh, bd.cost_e), 11.0, TEXT_MAIN));
+                        if bd.cost_c > 0 { card.spawn(text(format!("需算力 {}", bd.cost_c), 10.0, TEXT_DIM)); }
                     });
                 }
             });
-            right.spawn(text("各厂房生产队列（点击条目取消）", 11.5, TEXT_DIM)).insert(Node { margin: UiRect::top(px(4.0)), ..default() });
+            right.spawn((HudSection(HudTab::Production), Node {
+                display: Display::None, flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap,
+                column_gap: px(4.0), row_gap: px(4.0), ..default()
+            })).with_children(|g| {
+                for &uk in UnitKind::for_faction(faction) {
+                    let ud = uk.def();
+                    g.spawn(btn_base(UiAction::QueueUnit(uk), 118.0, 70.0, false)).insert(CardKey::Unit(uk)).with_children(|card| {
+                        card.spawn((ImageNode::new(ib.unit(uk)), Node { width: px(28.0), height: px(28.0), ..default() }));
+                        card.spawn(bold_text(ud.short_zh, 12.0, TEXT_MAIN));
+                        card.spawn(text(format!("E{} C{}", ud.cost_e, ud.cost_c), 10.0, TEXT_DIM));
+                    });
+                }
+            });
+            right.spawn(text("生产队列 · 点击条目取消", 12.0, TEXT_DIM));
             right.spawn((QueueContainer, Node { flex_direction: FlexDirection::Column, row_gap: px(4.0), max_height: px(210.0), overflow: Overflow::clip(), ..default() }));
         });
 
@@ -723,6 +746,22 @@ fn enter_hud_ui(
             });
         });
     });
+}
+
+fn update_hud_tab(
+    tab: Res<HudTab>,
+    mut sections: Query<(&HudSection, &mut Node)>,
+    mut buttons: Query<(&HudTabButton, &mut BackgroundColor, &mut BorderColor)>,
+) {
+    if !tab.is_changed() { return; }
+    for (section, mut node) in &mut sections {
+        node.display = if section.0 == *tab { Display::Flex } else { Display::None };
+    }
+    for (button, mut bg, mut border) in &mut buttons {
+        let active = button.0 == *tab;
+        bg.0 = if active { BG_ACTIVE } else { BG_CARD };
+        *border = BorderColor::all(if active { CYAN } else { BORDER });
+    }
 }
 
 fn update_hud_texts(
@@ -954,6 +993,7 @@ fn on_ui_action(
     actions: Query<&UiAction>,
     mut commands: Commands,
     mut ms: ResMut<MenuState>,
+    mut hud_tab: ResMut<HudTab>,
     mut next_phase: ResMut<NextState<AppPhase>>,
     settings: Res<GameSettings>,
     mut local_sel: ResMut<LocalSelection>,
@@ -966,6 +1006,7 @@ fn on_ui_action(
 ) {
     let Ok(action) = actions.get(activate.entity) else { return };
     match action {
+        UiAction::SetHudTab(tab) => { *hud_tab = *tab; }
         UiAction::GoPage(pg) => { ms.page = *pg; ms.focus = None; ms.note.clear(); }
         UiAction::PickFaction(f) => {
             ms.faction = *f;
