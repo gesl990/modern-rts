@@ -1,6 +1,8 @@
 //! Deterministic pure-Rust simulation world.
 //! Sim/AI/net all call `SimWorld::step(inputs)` — identical code path everywhere.
 
+use serde::{Deserialize, Serialize};
+
 pub mod ai;
 pub mod combat;
 pub mod seats;
@@ -17,6 +19,7 @@ pub const BUILD_RADIUS_CELLS: u32 = 24;
 pub const MAX_QUEUE: usize = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize)]
 pub struct MatchConfig {
     pub map_id: usize,
     pub factions: [Faction; 2],
@@ -63,6 +66,7 @@ fn local_spawn_positions(grid: &Grid, count: usize) -> Vec<(i32, i32)> {
 }
 
 #[derive(Clone, Debug)]
+#[derive(Serialize, Deserialize)]
 pub struct ProdItem {
     pub unit: UnitKind,
     pub remaining: u32,
@@ -72,6 +76,7 @@ pub struct ProdItem {
 }
 
 #[derive(Clone, Debug)]
+#[derive(Serialize, Deserialize)]
 pub struct Unit {
     pub id: u32,
     pub kind: UnitKind,
@@ -96,6 +101,7 @@ pub struct Unit {
 }
 
 #[derive(Clone, Debug)]
+#[derive(Serialize, Deserialize)]
 pub struct Building {
     pub id: u32,
     pub kind: BuildingKind,
@@ -125,6 +131,7 @@ impl Building {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize)]
 pub enum LmrStage {
     Approach,
     Loiter,
@@ -132,6 +139,7 @@ pub enum LmrStage {
 }
 
 #[derive(Clone, Debug)]
+#[derive(Serialize, Deserialize)]
 pub struct Lmr {
     pub id: u32,
     pub team: u8,
@@ -152,6 +160,7 @@ pub struct Lmr {
 }
 
 #[derive(Clone, Debug)]
+#[derive(Serialize, Deserialize)]
 pub struct Projectile {
     pub id: u32,
     pub team: u8,
@@ -175,6 +184,7 @@ pub struct Projectile {
 }
 
 #[derive(Clone, Debug)]
+#[derive(Serialize, Deserialize)]
 pub struct ResourceNode {
     pub id: u32,
     pub is_compute: bool,
@@ -186,6 +196,7 @@ pub struct ResourceNode {
 }
 
 #[derive(Clone, Debug)]
+#[derive(Serialize, Deserialize)]
 pub struct PlayerState {
     pub faction: Faction,
     pub energy: i64,
@@ -216,6 +227,7 @@ pub enum SimEvent {
     GameOver { winner: Option<u8> },
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct SimWorld {
     pub tick: u32,
     pub rng: Rng,
@@ -234,6 +246,7 @@ pub struct SimWorld {
     pub lmrs: Vec<Option<Lmr>>,         // separate array indexed by slot, Lmr.id unique object ID
     pub projectiles: Vec<Projectile>,
     pub nodes: Vec<ResourceNode>,
+    #[serde(skip)]
     pub events: Vec<SimEvent>,
     pub winner: Option<u8>,
     pub game_over: bool,

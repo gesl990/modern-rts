@@ -1,6 +1,8 @@
 //! Grid terrain and ground/air occupancy layers (original design; architecture
 //! patterns studied from RTS grid managers such as dual-layer occupancy).
 
+use serde::{Deserialize, Serialize};
+
 use super::{MAP_H, MAP_W};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -121,6 +123,7 @@ pub fn compound_perimeter(map_id: usize, x: i32, z: i32) -> bool {
         || ((z == z0 || z == z1) && (x0..=x1).contains(&x))
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Grid {
     pub map_id: usize,
     pub terrain: Vec<u8>,

@@ -9,6 +9,7 @@ pub mod input;
 pub mod net;
 pub mod rules;
 pub mod session;
+pub mod saves;
 pub mod settings;
 pub mod sim;
 pub mod ui;

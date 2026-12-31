@@ -12,7 +12,7 @@ use crate::rules::defs::{hq_for_faction, BuildingKind, Faction, UnitKind, Weapon
 use crate::rules::orders::Cmd;
 use crate::session::{
     AppPhase, BuildPlacement, CameraRig, GameSim, LanSessionResource, LocalSelection, MatchMode,
-    OrderMode, PendingMatch, SelectionMode, SupportAim,
+    OrderMode, PendingMatch, SelectionMode, SupportAim, MatchControls,
 };
 use crate::settings::GameSettings;
 use crate::sim::seats::{LocalOpponent, MAX_SEATS};
@@ -121,6 +121,10 @@ pub enum UiAction {
     LanCycleAiDifficulty(usize),
     LanDisconnect,
     BackToMenu,
+    TogglePause,
+    SetMatchSpeed(u8),
+    QuickSave,
+    QuickLoad,
     SetHudTab(HudTab),
     SelectBuild(BuildingKind),
     SelectSkill(u8),
@@ -173,6 +177,19 @@ struct QueueContainer;
 #[derive(Component)]
 struct GameOverPanel;
 
+#[derive(Component)]
+struct NoticeText;
+
+#[derive(Resource, Default)]
+struct BattleNotices {
+    entries: std::collections::VecDeque<(String, f64)>,
+}
+
+#[derive(Component)]
+struct PausePanel;
+#[derive(Component)]
+struct PauseStatus;
+
 #[derive(Resource, Default)]
 struct QueueCacheSig(u64);
 
@@ -183,6 +200,8 @@ impl Plugin for GameUiPlugin {
         app.init_resource::<MenuState>()
             .init_resource::<QueueCacheSig>()
             .init_resource::<HudTab>()
+            .init_resource::<BattleNotices>()
+            .add_systems(OnEnter(AppPhase::Match), clear_battle_notices)
             .add_observer(on_ui_action)
             .add_systems(Startup, spawn_ui_roots)
             .add_systems(OnEnter(AppPhase::Menu), enter_menu_ui)
@@ -191,7 +210,9 @@ impl Plugin for GameUiPlugin {
             .add_systems(Update, button_hover_feedback)
             .add_systems(Update, (menu_lan_pump, menu_text_field_input, commander_text_input, menu_rebuild_driver, watch_lan_auto_start).chain().run_if(in_state(AppPhase::Menu)))
             .add_systems(OnEnter(AppPhase::Match), enter_hud_ui)
-            .add_systems(Update, (update_hud_tab, update_hud_texts, update_hud_cards, update_queue_chips, update_sel_icon, minimap_click, hud_shortcut_buttons_guard).chain().run_if(in_state(AppPhase::Match)));
+            .add_systems(Update, update_battle_notices
+                .after(crate::session::sim_step_system).run_if(in_state(AppPhase::Match)))
+            .add_systems(Update, (update_hud_tab, update_hud_texts, update_hud_cards, update_queue_chips, update_sel_icon, minimap_click, match_controls_hotkeys, update_pause_panel).chain().run_if(in_state(AppPhase::Match)));
     }
 }
 
@@ -358,7 +379,7 @@ fn build_menu_ui(p: &mut ChildSpawnerCommands, ms: &MenuState, lan: Option<&LanS
         });
 
         match ms.page {
-            MenuPage::Home => page_home(panel, icons),
+            MenuPage::Home => page_home(panel, icons, ms),
             MenuPage::Single => page_single(panel, ms, icons),
             MenuPage::Opponents => page_opponents(panel, ms),
             MenuPage::Commanders => page_commanders(panel, ms),
@@ -382,7 +403,14 @@ fn build_menu_ui(p: &mut ChildSpawnerCommands, ms: &MenuState, lan: Option<&LanS
     });
 }
 
-fn page_home(p: &mut ChildSpawnerCommands, icons: &IconBank) {
+fn page_home(p: &mut ChildSpawnerCommands, icons: &IconBank, ms: &MenuState) {
+    if crate::saves::available() {
+        p.spawn(btn_base(UiAction::QuickLoad, 240.0, 40.0, false))
+            .with_child(text("继续快速存档", 15.0, CYAN));
+    }
+    if !ms.note.is_empty() {
+        p.spawn(text(ms.note.clone(), 13.0, AMBER)).insert(Node { max_width: px(480.0), ..default() });
+    }
     p.spawn(bold_text("五大核心现代战争机制", 19.0, CYAN));
     let feats = [
         "1. 低空侦察与巡飞弹蜂群：侦察机照亮战区，巡飞弹巡航待机后锁定目标饱和俯冲。",
@@ -789,7 +817,7 @@ fn enter_hud_ui(
             bar.spawn(text("00:00", 13.0, TEXT_DIM)).insert(HudSlot::Clock);
             bar.spawn(text("", 13.0, AMBER)).insert(HudSlot::Net);
             bar.spawn(Node { flex_grow: 1.0, ..default() });
-            bar.spawn(btn_base(UiAction::BackToMenu, 108.0, 32.0, false)).with_child(text("退出战场", 13.0, TEXT_MAIN));
+            bar.spawn(btn_base(UiAction::TogglePause, 108.0, 32.0, false)).with_child(text("对局菜单", 13.0, TEXT_MAIN));
         });
 
         // Compact support controls remain separate from the production drawer.
@@ -900,6 +928,50 @@ fn enter_hud_ui(
             Node { position_type: PositionType::Absolute, left: px(layout::LEFT_W + 14.0), bottom: px(layout::BOTTOM_H + 6.0), ..default() },
             BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.72)),
         ));
+
+        root.spawn((
+            PausePanel,
+            Node {
+                position_type: PositionType::Absolute, left: px(0.0), top: px(0.0),
+                width: percent(100.0), height: percent(100.0),
+                align_items: AlignItems::Center, justify_content: JustifyContent::Center,
+                display: Display::None, ..default()
+            },
+            BackgroundColor(Color::srgba(0.01, 0.02, 0.04, 0.76)),
+            GlobalZIndex(60),
+        )).with_children(|overlay| {
+            overlay.spawn(Node {
+                width: px(460.0), flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center, padding: UiRect::all(px(26.0)),
+                border: UiRect::all(px(2.0)), row_gap: px(14.0), ..default()
+            }).insert(BackgroundColor(BG_PANEL)).insert(BorderColor::all(CYAN)).with_children(|card| {
+                card.spawn(bold_text("对局菜单", 26.0, CYAN));
+                card.spawn(text("", 15.0, TEXT_DIM)).insert(PauseStatus);
+                card.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8.0), ..default() }).with_children(|row| {
+                    for (i, label) in [(0, "0.5 倍"), (1, "正常"), (2, "2 倍")] {
+                        row.spawn(btn_base(UiAction::SetMatchSpeed(i), 112.0, 38.0, false))
+                            .with_child(text(label, 14.0, TEXT_MAIN));
+                    }
+                });
+                card.spawn(btn_base(UiAction::QuickSave, 230.0, 38.0, false))
+                    .with_child(text("保存快速存档", 14.0, CYAN));
+                card.spawn(btn_base(UiAction::TogglePause, 230.0, 42.0, true))
+                    .with_child(bold_text("继续对局", 17.0, TEXT_MAIN));
+                card.spawn(btn_base(UiAction::BackToMenu, 230.0, 38.0, false))
+                    .with_child(text("返回主菜单", 14.0, TEXT_DIM));
+            });
+        });
+
+        root.spawn((
+            Node {
+                position_type: PositionType::Absolute, top: px(layout::TOP_H + 12.0),
+                left: percent(35.0), width: px(370.0), padding: UiRect::all(px(8.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.02, 0.05, 0.07, 0.78)),
+            Pickable::IGNORE,
+            NoticeText,
+        )).with_child(text("", 14.0, AMBER).insert(NoticeText));
 
         // Game over overlay
         root.spawn((
@@ -1133,10 +1205,12 @@ fn update_sel_icon(
 fn minimap_click(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    controls: Res<MatchControls>,
     sim: Res<GameSim>,
     mut rig: ResMut<CameraRig>,
     mut pending: ResMut<crate::session::PendingCmds>,
 ) {
+    if controls.open { return; }
     let Ok(window) = windows.single() else { return };
     let Some(pos) = window.cursor_position() else { return };
     let wh = window.height();
@@ -1156,8 +1230,80 @@ fn minimap_click(
     }
 }
 
-fn hud_shortcut_buttons_guard(keys: Res<ButtonInput<KeyCode>>, mut mode: ResMut<OrderMode>) {
-    if keys.just_pressed(KeyCode::Escape) { mode.0 = SelectionMode::Normal; }
+fn clear_battle_notices(mut notices: ResMut<BattleNotices>) {
+    notices.entries.clear();
+}
+
+fn update_battle_notices(
+    time: Res<Time<bevy::time::Real>>,
+    events: Res<crate::session::FrameSimEvents>,
+    sim: Option<Res<GameSim>>,
+    mut notices: ResMut<BattleNotices>,
+    mut text_query: Query<&mut Text, With<NoticeText>>,
+) {
+    let Some(sim) = sim else { return };
+    let now = time.elapsed_secs_f64();
+    notices.entries.retain(|(_, expiry)| *expiry > now);
+    for event in &events.0 {
+        use crate::sim::SimEvent;
+        let message = match event {
+            SimEvent::BuildingPlaced { team } if *team == sim.local_team => "建筑已部署",
+            SimEvent::BuildingDone { team } if *team == sim.local_team => "建筑施工完成",
+            SimEvent::UnitReady { team } if *team == sim.local_team => "单位生产完成",
+            SimEvent::UnderAttack { team } if *team == sim.local_team => "基地受到攻击",
+            SimEvent::EmpPulse { team, .. } if *team == sim.local_team => "支援技能已释放",
+            SimEvent::ReconPulse { team, .. } if *team == sim.local_team => "侦察技能已释放",
+            _ => continue,
+        };
+        if notices.entries.iter().any(|(m, expiry)| m == message && *expiry > now + 2.5) { continue; }
+        notices.entries.push_back((message.to_string(), now + 4.0));
+        while notices.entries.len() > 3 { notices.entries.pop_front(); }
+    }
+    let message = notices.entries.iter().map(|(m, _)| m.as_str()).collect::<Vec<_>>().join("\n");
+    for mut label in &mut text_query {
+        if label.0 != message { label.0 = message.clone(); }
+    }
+}
+
+fn match_controls_hotkeys(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut controls: ResMut<MatchControls>,
+    mut build: ResMut<BuildPlacement>,
+    mut aim: ResMut<SupportAim>,
+    mut mode: ResMut<OrderMode>,
+    sim: Option<Res<GameSim>>,
+) {
+    if sim.as_ref().is_some_and(|s| s.world.game_over) { controls.open = false; return; }
+    if keys.just_pressed(KeyCode::Escape) {
+        if !controls.open && build.0.is_some() { build.0 = None; return; }
+        if !controls.open && aim.0.is_some() { aim.0 = None; return; }
+        if !controls.open && mode.0 != SelectionMode::Normal {
+            mode.0 = SelectionMode::Normal; return;
+        }
+        controls.open = !controls.open;
+        controls.message.clear();
+    } else if keys.just_pressed(KeyCode::KeyP) {
+        controls.open = !controls.open;
+        controls.message.clear();
+    }
+}
+
+fn update_pause_panel(
+    controls: Res<MatchControls>,
+    sim: Option<Res<GameSim>>,
+    mut panel: Query<&mut Node, With<PausePanel>>,
+    mut status: Query<&mut Text, With<PauseStatus>>,
+) {
+    if let Ok(mut node) = panel.single_mut() {
+        node.display = if controls.open { Display::Flex } else { Display::None };
+    }
+    if let Ok(mut label) = status.single_mut() {
+        let lan = sim.as_ref().is_some_and(|s| s.mode == MatchMode::Lan);
+        let message = if !controls.message.is_empty() { controls.message.clone() }
+            else if lan { "局域网对局继续运行，速度由同步规则固定。".to_string() }
+            else { format!("单机已暂停 · 当前速度 {:.1} 倍", controls.speed()) };
+        if label.0 != message { label.0 = message; }
+    }
 }
 
 // ---------------- Button Activation Observer ----------------
@@ -1169,8 +1315,11 @@ fn on_ui_action(
     mut commands: Commands,
     mut ms: ResMut<MenuState>,
     mut hud_tab: ResMut<HudTab>,
+    mut controls: ResMut<MatchControls>,
     mut next_phase: ResMut<NextState<AppPhase>>,
     settings: Res<GameSettings>,
+    pending_match: Res<PendingMatch>,
+    rig: Res<CameraRig>,
     mut local_sel: ResMut<LocalSelection>,
     mut pending: ResMut<crate::session::PendingCmds>,
     mut build: ResMut<BuildPlacement>,
@@ -1181,6 +1330,50 @@ fn on_ui_action(
 ) {
     let Ok(action) = actions.get(activate.entity) else { return };
     match action {
+        UiAction::QuickSave => {
+            let Some(s) = sim.as_ref() else { return };
+            if s.mode != MatchMode::SinglePlayer {
+                controls.message = "局域网对局不支持本地快照。".into(); return;
+            }
+            let mut fallback = Vec::new();
+            for i in 0..s.world.players.len() {
+                let d = if i == s.local_team as usize { None }
+                    else if i < 2 { pending_match.config.ai_enabled[i].then_some(pending_match.config.difficulty.min(2)) }
+                    else { pending_match.extra_opponents.get(i-2).map(|o| o.difficulty.min(2)) };
+                fallback.push(d);
+            }
+            let camera = [rig.target.x, rig.target.y, rig.target.z, rig.yaw, rig.zoom];
+            controls.message = match crate::saves::save(&s.world, s.local_team, fallback, camera) {
+                Ok(()) => "快速存档已保存。".into(), Err(e) => e,
+            };
+        }
+        UiAction::QuickLoad => {
+            match crate::saves::load() {
+                Err(e) => { ms.note = e; }
+                Ok(saved) => {
+                    let world = saved.world;
+                    let extra_opponents = world.players.iter().enumerate().skip(2).map(|(i, p)| LocalOpponent {
+                        faction: p.faction, difficulty: saved.fallback_ai[i].unwrap_or(1),
+                    }).collect();
+                    let pm = PendingMatch { config: world.config, extra_opponents, teams: world.teams.clone(),
+                        local_team: saved.local_team, mode: MatchMode::SinglePlayer, demo: None, camera_override: None };
+                    let [x, y, z, yaw, zoom] = saved.camera;
+                    commands.insert_resource(CameraRig { target: Vec3::new(x, y, z), yaw, zoom: zoom.clamp(6.0, 70.0) });
+                    commands.insert_resource(GameSim { world, local_team: saved.local_team, accum: 0.0,
+                        carry_cmds: Vec::new(), ai_batches: Vec::new(), alpha: 1.0, events: Vec::new(), mode: MatchMode::SinglePlayer });
+                    commands.insert_resource(pm);
+                    commands.insert_resource(crate::commanders::CloudCommanders::default());
+                    local_sel.0.clear(); pending.0.clear(); ms.note.clear();
+                    next_phase.set(AppPhase::Match);
+                }
+            }
+        }
+        UiAction::TogglePause => { controls.open = !controls.open; controls.message.clear(); }
+        UiAction::SetMatchSpeed(speed) => {
+            if sim.as_ref().is_some_and(|s| s.mode == MatchMode::SinglePlayer) {
+                controls.speed_index = (*speed).min(2);
+            }
+        }
         UiAction::SetHudTab(tab) => { *hud_tab = *tab; }
         UiAction::GoPage(pg) => { ms.page = *pg; ms.focus = None; ms.note.clear(); }
         UiAction::PickFaction(f) => {
@@ -1331,6 +1524,8 @@ fn on_ui_action(
         }
         UiAction::LanDisconnect => { commands.remove_resource::<LanSessionResource>(); }
         UiAction::BackToMenu => {
+                controls.open = false;
+                commands.remove_resource::<LanSessionResource>();
                 commands.insert_resource(crate::commanders::CloudCommanders::default());
                 next_phase.set(AppPhase::Menu);
         }

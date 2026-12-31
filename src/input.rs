@@ -6,7 +6,7 @@ use bevy::ui::BorderColor;
 use crate::rules::defs::{is_mcv, BuildingKind, WeaponKind};
 use crate::rules::orders::Cmd;
 use crate::session::{
-    issue_group_move, AppPhase, BuildPlacement, CameraRig, GameSim, LanSessionResource, LocalSelection,
+    issue_group_move, AppPhase, BuildPlacement, CameraRig, GameSim, LocalSelection,
     OrderMode, PendingCmds, SelectionMode, SupportAim, ControlGroups,
 };
 
@@ -57,7 +57,8 @@ impl Plugin for InputPlugin {
             .add_systems(Startup, setup_drag_box_ui)
             .add_systems(Update, (keyboard_camera_and_shortcuts, pointer_and_touch_input, update_drag_box_visual)
                 .chain()
-                .run_if(in_state(AppPhase::Match)));
+                .run_if(in_state(AppPhase::Match))
+                .run_if(|controls: Res<crate::session::MatchControls>| !controls.open));
     }
 }
 
@@ -186,8 +187,6 @@ fn keyboard_camera_and_shortcuts(
     mut build: ResMut<BuildPlacement>,
     mut aim: ResMut<SupportAim>,
     mut mode: ResMut<OrderMode>,
-    lan: Option<Res<LanSessionResource>>,
-    mut next_phase: ResMut<NextState<AppPhase>>,
 ) {
     let selected_has_units = sim.as_ref().map_or(false, |s| {
         local_sel.0.iter().any(|&id| s.world.unit(id).map_or(false, |u| u.team == s.local_team && u.hp > 0))
@@ -249,14 +248,7 @@ fn keyboard_camera_and_shortcuts(
         let mcvs: Vec<u32> = local_sel.0.iter().copied().filter(|&id| sim.world.unit(id).map_or(false, |u| is_mcv(u.kind))).collect();
         if !mcvs.is_empty() { pending.0.push(Cmd::DeployMcv { units: mcvs }); }
     }
-    if keys.just_pressed(KeyCode::Escape) {
-        if build.0.is_some() { build.0 = None; return; }
-        if aim.0.is_some() { aim.0 = None; return; }
-        if mode.0 != SelectionMode::Normal { mode.0 = SelectionMode::Normal; return; }
-        // Exit to main menu (abandon match view; LAN pump stops when leaving Match).
-        let _ = &lan;
-        next_phase.set(AppPhase::Menu);
-    }
+
 }
 
 fn pointer_and_touch_input(

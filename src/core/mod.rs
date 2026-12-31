@@ -1,6 +1,8 @@
 //! Deterministic fixed-integer math, PRNG and hashing for the simulation core.
 //! No floating-point numbers are used inside `src/core`, `src/rules` or `src/sim`.
 
+use serde::{Deserialize, Serialize};
+
 pub mod fog;
 pub mod grid;
 pub mod pathfind;
@@ -49,7 +51,7 @@ pub const fn cps_to_sub_per_tick(cps_tenths: u32, tps: u32) -> u32 {
 }
 
 /// Xorshift64* deterministic PRNG.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Rng {
     pub state: u64,
 }

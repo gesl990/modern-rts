@@ -100,7 +100,7 @@ pub const SWARM_BLDGS: [BuildingKind; 12] = [
     BuildingKind::SolarStation, BuildingKind::NuclearStation, BuildingKind::OreProcessing,
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum WeaponKind {
     None,
     Cannon,

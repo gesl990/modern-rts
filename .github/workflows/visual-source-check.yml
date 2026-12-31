@@ -2,7 +2,7 @@ name: Visual Source Check
 
 on:
   push:
-    branches: [ 'feature/visual-foundation', 'feature/local-multi-ai', 'feature/ai-commanders', 'feature/lan-ai-seats', 'feature/map-geography', 'feature/model-surfaces', 'feature/allied-seats' ]
+    branches: [ 'feature/visual-foundation', 'feature/local-multi-ai', 'feature/ai-commanders', 'feature/lan-ai-seats', 'feature/map-geography', 'feature/model-surfaces', 'feature/allied-seats', 'feature/match-controls' ]
   workflow_dispatch:
 
 jobs:
@@ -36,3 +36,6 @@ jobs:
       - name: Run alliance regression tests
         if: github.ref == 'refs/heads/feature/allied-seats'
         run: cargo test --locked --lib alliance_seats
+      - name: Run save roundtrip tests
+        if: github.ref == 'refs/heads/feature/match-controls'
+        run: cargo test --locked --lib saves::tests

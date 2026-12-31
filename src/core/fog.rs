@@ -1,5 +1,7 @@
 //! Per-player three-state shroud + decaying temporary recon reveals.
 
+use serde::{Deserialize, Serialize};
+
 use super::{MAP_H, MAP_W};
 
 pub const UNSEEN: u8 = 0;
@@ -9,13 +11,22 @@ pub const VISIBLE: u8 = 2;
 /// Simulation orchestration still currently activates only teams 0 and 1.
 pub const MAX_FOG_TEAMS: usize = 6;
 
+#[derive(Serialize, Deserialize)]
 pub struct FogOfWar {
     maps: [Vec<u8>; MAX_FOG_TEAMS],
     temp_until: [Vec<u32>; MAX_FOG_TEAMS],
+    #[serde(skip)]
     scratch: Vec<bool>,
 }
 
 impl FogOfWar {
+    pub fn restore_buffers(&mut self) -> bool {
+        if self.maps.iter().any(|m| m.len() != MAP_W * MAP_H)
+            || self.temp_until.iter().any(|m| m.len() != MAP_W * MAP_H) { return false; }
+        self.scratch = vec![false; MAP_W * MAP_H];
+        true
+    }
+
     pub fn new() -> Self {
         Self {
             maps: std::array::from_fn(|_| vec![UNSEEN; MAP_W * MAP_H]),

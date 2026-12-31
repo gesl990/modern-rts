@@ -82,6 +82,26 @@ pub struct GameSim {
     pub mode: MatchMode,
 }
 
+/// Client-local match controls. LAN simulation always advances at its fixed rate.
+#[derive(Resource, Default)]
+pub struct MatchControls {
+    pub open: bool,
+    pub speed_index: u8,
+    pub message: String,
+}
+
+impl MatchControls {
+    pub fn speed(&self) -> f32 {
+        match self.speed_index { 0 => 0.5, 2 => 2.0, _ => 1.0 }
+    }
+}
+
+fn reset_match_controls(mut controls: ResMut<MatchControls>) {
+    controls.open = false;
+    controls.speed_index = 1;
+    controls.message.clear();
+}
+
 #[derive(Resource, Default)]
 pub struct FrameSimEvents(pub Vec<SimEvent>);
 
@@ -147,6 +167,8 @@ impl Plugin for SessionPlugin {
             .init_resource::<OrderMode>()
             .init_resource::<CameraRig>()
             .init_resource::<FrameSimEvents>()
+            .init_resource::<MatchControls>()
+            .add_systems(OnEnter(AppPhase::Match), reset_match_controls)
             .init_resource::<crate::commanders::CloudCommanders>()
             .add_systems(Update, (lan_pump_system, sim_step_system).chain().run_if(in_state(AppPhase::Match)));
     }
@@ -158,22 +180,27 @@ fn lan_pump_system(mut lan: Option<ResMut<LanSessionResource>>) {
     }
 }
 
-fn sim_step_system(
+pub(crate) fn sim_step_system(
     time: Res<Time<Real>>,
     mut sim: ResMut<GameSim>,
     mut pending: ResMut<PendingCmds>,
     mut lan: Option<ResMut<LanSessionResource>>,
     mut frame_events: ResMut<FrameSimEvents>,
     mut commanders: ResMut<crate::commanders::CloudCommanders>,
+    controls: Res<MatchControls>,
 ) {
     frame_events.0.clear();
     sim.events.clear();
 
     match sim.mode {
         MatchMode::SinglePlayer => {
+            if controls.open {
+                sim.alpha = 1.0;
+                return;
+            }
             let batches = commanders.poll(&mut sim.world);
             sim.ai_batches.extend(batches);
-            sim.accum = (sim.accum + time.delta().as_secs_f32()).min(0.25);
+            sim.accum = (sim.accum + time.delta().as_secs_f32() * controls.speed()).min(0.25);
             sim.carry_cmds.extend(std::mem::take(&mut pending.0));
             let mut guard = 0;
             while sim.accum >= STEP_DT && guard < 6 {
