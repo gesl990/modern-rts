@@ -457,3 +457,14 @@ fn alliance_seats_share_visibility_and_victory() {
     assert!(world.game_over);
     assert!(world.winner.is_some_and(|w| world.allied(w, 2)));
 }
+
+#[test]
+fn battle_stats_count_losses_once() {
+    let mut world = SimWorld::new(super::MatchConfig::default());
+    let id = world.units.iter().flatten().find(|u| u.team == 0).unwrap().id;
+    world.units[id as usize].as_mut().unwrap().hp = 0;
+    world.cleanup_dead();
+    assert_eq!(world.players[0].stats.units_lost, 1);
+    world.cleanup_dead();
+    assert_eq!(world.players[0].stats.units_lost, 1);
+}

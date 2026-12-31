@@ -195,8 +195,15 @@ pub struct ResourceNode {
     pub cap_team: i8,
 }
 
-#[derive(Clone, Debug)]
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+pub struct BattleStats {
+    pub units_produced: u32,
+    pub buildings_completed: u32,
+    pub units_lost: u32,
+    pub buildings_lost: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PlayerState {
     pub faction: Faction,
     pub energy: i64,
@@ -211,6 +218,7 @@ pub struct PlayerState {
     pub emp_cd: u32,
     pub recon_cd: u32,
     pub defeated: bool,
+    pub stats: BattleStats,
 }
 
 #[derive(Clone, Debug)]
@@ -296,7 +304,7 @@ impl SimWorld {
         let players = factions.iter().map(|&faction| PlayerState {
             faction, energy: 3200, compute: 1600, income_e_milli: 0, income_c_milli: 0,
             income_e_rem: 0, income_c_rem: 0, power_gen: 0, power_load: 0,
-            brownout: false, emp_cd: 0, recon_cd: 0, defeated: false,
+            brownout: false, emp_cd: 0, recon_cd: 0, defeated: false, stats: BattleStats::default(),
         }).collect();
         let mut sim = Self {
             tick: 0,
@@ -895,6 +903,7 @@ impl SimWorld {
                     let d = b.kind.def();
                     b.hp = ((d.max_hp / 6) as u32 + (d.max_hp * 5 / 6) as u32 * b.progress / b.total_build.max(1)) as i32;
                     if b.progress >= b.total_build {
+                        self.players[team as usize].stats.buildings_completed += 1;
                         self.events.push(SimEvent::BuildingDone { team });
                     }
                 } else {
@@ -913,6 +922,7 @@ impl SimWorld {
                             let (sx, sz) = (b.x, b.z);
                             let d = b.kind.def();
                             finished_spawn = Some((item.unit, sx, sz, d.w, d.h));
+                            self.players[team as usize].stats.units_produced += 1;
                             self.events.push(SimEvent::UnitReady { team });
                         }
                     }
@@ -1025,6 +1035,7 @@ impl SimWorld {
             let dead = self.units[i].as_ref().map_or(false, |u| u.hp <= 0);
             if dead {
                 if let Some(u) = self.units[i].take() {
+                    self.players[u.team as usize].stats.units_lost += 1;
                     self.events.push(SimEvent::Explosion { x: u.x, z: u.z, big: u.kind.def().max_hp > 1500, air: u.air });
                 }
             }
@@ -1044,6 +1055,8 @@ impl SimWorld {
         for bid in dead_blds {
             if let Some(b) = self.building(bid) {
                 let (x, z) = b.center_sub();
+                let team = b.team;
+                self.players[team as usize].stats.buildings_lost += 1;
                 self.events.push(SimEvent::Explosion { x, z, big: true, air: false });
             }
             self.remove_building(bid);
@@ -1086,6 +1099,8 @@ impl SimWorld {
             h.write_u32(p.power_gen as u32); h.write_u32(p.power_load as u32);
             h.write_u32(p.brownout as u32); h.write_u32(p.emp_cd); h.write_u32(p.recon_cd);
             h.write_u32(p.defeated as u32);
+            h.write_u32(p.stats.units_produced); h.write_u32(p.stats.buildings_completed);
+            h.write_u32(p.stats.units_lost); h.write_u32(p.stats.buildings_lost);
             h.write_u32(p.faction as u32); h.write_i64(p.income_e_rem); h.write_i64(p.income_c_rem);
         }
         for slot in &self.units {

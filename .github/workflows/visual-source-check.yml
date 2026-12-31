@@ -39,3 +39,6 @@ jobs:
       - name: Run save roundtrip tests
         if: github.ref == 'refs/heads/feature/match-controls'
         run: cargo test --locked --lib saves::tests
+      - name: Run battle statistics tests
+        if: github.ref == 'refs/heads/feature/match-controls'
+        run: cargo test --locked --lib battle_stats_

@@ -145,7 +145,7 @@ enum HudSlot {
     Energy, Compute, Power, Clock, Net, Tip,
     SkillEmp, SkillRecon,
     SelTitle, SelStats, SelState,
-    GameOverTitle, GameOverSub,
+    GameOverTitle, GameOverSub, GameOverStats,
 }
 
 /// Local HUD navigation. Tab selection never enters the simulation.
@@ -1008,6 +1008,7 @@ fn enter_hud_ui(
             }).insert(BackgroundColor(BG_PANEL)).insert(BorderColor::all(CYAN)).with_children(|card| {
                 card.spawn(bold_text("", 34.0, CYAN)).insert(HudSlot::GameOverTitle);
                 card.spawn(text("", 15.0, TEXT_DIM)).insert(HudSlot::GameOverSub);
+                card.spawn(text("", 14.0, CYAN)).insert(HudSlot::GameOverStats);
                 card.spawn(btn_base(UiAction::BackToMenu, 220.0, 44.0, true)).with_child(bold_text("返回主菜单", 16.0, TEXT_MAIN));
             });
         });
@@ -1121,6 +1122,11 @@ fn update_hud_texts(
         show_go = true;
         texts.push((HudSlot::GameOverTitle, "双方指挥部同归于尽 · 平局".into(), AMBER));
         texts.push((HudSlot::GameOverSub, "点击返回主菜单重新部署作战方案".into(), TEXT_DIM));
+    }
+    if show_go {
+        let stats = &sim.world.players[sim.local_team as usize].stats;
+        texts.push((HudSlot::GameOverStats, format!("生产单位 {} · 完工建筑 {}\n损失单位 {} · 损失建筑 {}",
+            stats.units_produced, stats.buildings_completed, stats.units_lost, stats.buildings_lost), CYAN));
     }
     for (slot, mut text, mut col) in &mut q {
         if let Some((_, new_str, c)) = texts.iter().find(|(s, _, _)| s == slot) {
