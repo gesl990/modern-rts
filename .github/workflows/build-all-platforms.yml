@@ -90,6 +90,32 @@ jobs:
             libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev libx11-xcb-dev libxrandr-dev libxcursor-dev libxi-dev pkg-config
       - name: Build release binary
         run: cargo build --release --target ${{ matrix.target }}
+      - name: Capture game previews on Linux
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb xauth mesa-vulkan-drivers
+          mkdir -p previews
+          BIN="$PWD/target/${{ matrix.target }}/release/modern_rts"
+          RTS_SHOT_MENU=1 RTS_SCREENSHOT="$PWD/previews/menu.png" RTS_SCREENSHOT_DELAY=6 \
+            timeout 120s xvfb-run -a -s "-screen 0 1440x900x24" "$BIN" || true
+          RTS_DEMO=base RTS_MAP_ID=3 RTS_SCREENSHOT="$PWD/previews/woodland-base.png" RTS_SCREENSHOT_DELAY=8 \
+            timeout 120s xvfb-run -a -s "-screen 0 1440x900x24" "$BIN" || true
+          python3 - <<'PY'
+          from pathlib import Path
+          for p in Path("previews").glob("*.png"):
+              assert p.stat().st_size > 1024, f"Empty screenshot: {p}"
+              print(p, p.stat().st_size)
+          PY
+      - name: Upload game previews
+        if: runner.os == 'Linux' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: game-previews
+          path: previews/*.png
+          if-no-files-found: warn
       - name: Package Windows zip
         if: runner.os == 'Windows'
         shell: pwsh
