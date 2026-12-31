@@ -6,12 +6,15 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 use bevy::color::LinearRgba;
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::PrimitiveTopology;
 
 use crate::rules::defs::{BuildingKind, UnitKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
     Box,
+    Chamfer,
     Cyl,  // Y-axis cylinder; scale.x = diameter, scale.y = height
     Cone, // Y-axis cone pointing +Y; scale.x = diameter, scale.y = height
     Sphere, // unit sphere radius 0.5; scale = diameter
@@ -37,7 +40,12 @@ impl Part {
     pub fn rot_z(mut self, r: f32) -> Self { self.rot.z = r; self }
 }
 
-fn b(col: [f32; 3], pos: [f32; 3], scale: [f32; 3]) -> Part { Part::new(Shape::Box, col, pos, scale) }
+fn b(col: [f32; 3], pos: [f32; 3], scale: [f32; 3]) -> Part {
+    let min = scale[0].min(scale[1]).min(scale[2]);
+    let max = scale[0].max(scale[1]).max(scale[2]);
+    let shape = if min >= 0.12 && max >= 0.45 { Shape::Chamfer } else { Shape::Box };
+    Part::new(shape, col, pos, scale)
+}
 fn c(col: [f32; 3], pos: [f32; 3], scale: [f32; 3]) -> Part { Part::new(Shape::Cyl, col, pos, scale) }
 fn cone(col: [f32; 3], pos: [f32; 3], scale: [f32; 3]) -> Part { Part::new(Shape::Cone, col, pos, scale) }
 fn sph(col: [f32; 3], pos: [f32; 3], d: f32) -> Part { Part::new(Shape::Sphere, col, pos, [d, d, d]) }
@@ -60,11 +68,60 @@ fn color_key(col: [f32; 3]) -> u32 {
     ((col[0].clamp(0.0, 1.0) * 255.0) as u32) | (((col[1].clamp(0.0, 1.0) * 255.0) as u32) << 8) | (((col[2].clamp(0.0, 1.0) * 255.0) as u32) << 16)
 }
 
+// A shared beveled mesh for substantial hull and building surfaces. The
+// smaller fittings retain the lighter cuboid mesh.
+fn chamfer_mesh() -> Mesh {
+    fn ring(y: f32, a: f32, cut: f32) -> [Vec3; 8] {
+        [
+            Vec3::new(-a+cut,y,-a), Vec3::new(a-cut,y,-a),
+            Vec3::new(a,y,-a+cut), Vec3::new(a,y,a-cut),
+            Vec3::new(a-cut,y,a), Vec3::new(-a+cut,y,a),
+            Vec3::new(-a,y,a-cut), Vec3::new(-a,y,-a+cut),
+        ]
+    }
+    fn triangle(pos: &mut Vec<[f32;3]>, norm: &mut Vec<[f32;3]>,
+                a: Vec3, mut b: Vec3, mut c: Vec3, outward: Vec3) {
+        let mut n = (b-a).cross(c-a).normalize_or_zero();
+        if n.dot(outward) < 0.0 {
+            std::mem::swap(&mut b, &mut c);
+            n = -n;
+        }
+        pos.extend([a.to_array(), b.to_array(), c.to_array()]);
+        norm.extend([n.to_array(); 3]);
+    }
+    let rings = [
+        ring(-0.5, 0.47, 0.025), ring(-0.47, 0.5, 0.035),
+        ring(0.47, 0.5, 0.035), ring(0.5, 0.47, 0.025),
+    ];
+    let mut pos = Vec::new();
+    let mut norm = Vec::new();
+    for layer in 0..3 {
+        for i in 0..8 {
+            let j = (i+1)%8;
+            let (a,b,c,d) = (rings[layer][i], rings[layer][j], rings[layer+1][j], rings[layer+1][i]);
+            let outward = Vec3::new(a.x+b.x, 0.0, a.z+b.z);
+            triangle(&mut pos, &mut norm, a,b,c,outward);
+            triangle(&mut pos, &mut norm, a,c,d,outward);
+        }
+    }
+    for (layer, up) in [(0, -Vec3::Y), (3, Vec3::Y)] {
+        let center = Vec3::new(0.0, if layer == 0 { -0.5 } else { 0.5 }, 0.0);
+        for i in 0..8 {
+            triangle(&mut pos, &mut norm, center, rings[layer][i], rings[layer][(i+1)%8], up);
+        }
+    }
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, norm);
+    mesh
+}
+
 impl ModelCache {
     fn mesh_for(&mut self, shape: Shape, meshes: &mut Assets<Mesh>) -> Handle<Mesh> {
-        let key = match shape { Shape::Box => 0, Shape::Cyl => 1, Shape::Cone => 2, Shape::Sphere => 3 };
+        let key = match shape { Shape::Box => 0, Shape::Cyl => 1, Shape::Cone => 2, Shape::Sphere => 3, Shape::Chamfer => 4 };
         self.meshes.entry(key).or_insert_with(|| match shape {
             Shape::Box => meshes.add(Cuboid::new(1.0, 1.0, 1.0)),
+            Shape::Chamfer => meshes.add(chamfer_mesh()),
             Shape::Cyl => meshes.add(Cylinder::new(0.5, 1.0)),
             Shape::Cone => meshes.add(Cone::new(0.5, 1.0)),
             Shape::Sphere => meshes.add(Sphere::new(0.5)),

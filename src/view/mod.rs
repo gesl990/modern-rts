@@ -336,14 +336,7 @@ fn build_terrain_mesh(world: &SimWorld) -> Mesh {
                 let dz = (corner_height(world, cx, cz + 1) - corner_height(world, cx, cz - 1)) * 0.5;
                 normals.push(Vec3::new(-dx, 1.0, -dz).normalize().to_array());
             }
-            // Interpolate ground tones across the quad; keep roads and water
-            // sharply defined for tactical readability.
-            if matches!(t, Terrain::Plain | Terrain::Grass | Terrain::Rough) {
-                let start = col.len() - 4;
-                for (i, (cx, cz)) in [(x, z), (x, z + 1), (x + 1, z + 1), (x + 1, z)].into_iter().enumerate() {
-                    col[start + i] = terrain_color(world, cx, cz, t);
-                }
-            }
+
         }
     }
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
