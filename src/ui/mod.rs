@@ -493,7 +493,7 @@ fn page_single(p: &mut ChildSpawnerCommands, ms: &MenuState, icons: &IconBank) {
             });
         }
     });
-    p.spawn(bold_text("作战地图（72×72 网格 · 双层占用 · 三桥跨河）", 17.0, CYAN));
+    p.spawn(bold_text("作战地图（96×96 网格 · 双层占用 · 三桥跨河）", 17.0, CYAN));
     let maps = &crate::core::grid::MAP_CATALOG;
     p.spawn(Node {
         flex_direction: FlexDirection::Row, flex_wrap: FlexWrap::Wrap,
@@ -1420,7 +1420,6 @@ fn on_ui_action(
     lan: Option<ResMut<LanSessionResource>>,
     sim: Option<Res<GameSim>>,
     mut settings: ResMut<GameSettings>,
-    mut audio_volume: ResMut<bevy::audio::GlobalVolume>,
 ) {
     let Ok(action) = actions.get(activate.entity) else { return };
     match action {
@@ -1480,7 +1479,7 @@ fn on_ui_action(
             let vol = p as f32 / 100.0;
             settings.volume = vol;
             settings.save();
-            audio_volume.global_volume = vol;
+            // 音量变更通过 GameSettings 持久化，音效系统在下一个 Audio 播放时读取 settings.volume
         }
         UiAction::SetHudTab(tab) => { *hud_tab = *tab; }
         UiAction::GoPage(pg) => { ms.page = *pg; ms.focus = None; ms.note.clear(); }
