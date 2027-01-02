@@ -32,7 +32,7 @@ impl Default for MatchConfig {
     fn default() -> Self {
         Self {
             map_id: 0,
-            factions: [Faction::HeavyBrigade, Faction::Swarm],
+            factions: [Faction::IronPact, Faction::AutoSwarm],
             ai_enabled: [false, true],
             difficulty: 1,
             seed: 20261229,
@@ -333,11 +333,11 @@ impl SimWorld {
             sim.spawn_building(hq_for_faction(sim.players[team as usize].faction), team, sx - 1, sz - 1, true);
             let off = if sx < MAP_W as i32 / 2 { 4 } else { -4 };
             // Only give starting MCV when faction matches the unit type, spawn faction-correct MCV explicitly.
-            let mcv = if sim.players[team as usize].faction == Faction::HeavyBrigade { UnitKind::BrigadeMcv } else { UnitKind::SwarmMcv };
+            let mcv = if sim.players[team as usize].faction == Faction::IronPact { UnitKind::BrigadeMcv } else { UnitKind::SwarmMcv };
             sim.spawn_unit_near(mcv, team, sx + off, sz + 3);
             // Starting escort/recon units so command & combat work from second 0.
-            let u1 = if sim.players[team as usize].faction == Faction::HeavyBrigade { UnitKind::BrigadeIfv } else { UnitKind::SwarmUgv };
-            let u2 = if sim.players[team as usize].faction == Faction::HeavyBrigade { UnitKind::BrigadeRecon } else { UnitKind::SwarmRecon };
+            let u1 = if sim.players[team as usize].faction == Faction::IronPact { UnitKind::BrigadeIfv } else { UnitKind::SwarmUgv };
+            let u2 = if sim.players[team as usize].faction == Faction::IronPact { UnitKind::BrigadeRecon } else { UnitKind::SwarmRecon };
             sim.spawn_unit_near(u1, team, sx + off, sz - 2);
             sim.spawn_unit_near(u2, team, sx + off + 1, sz + 1);
         }

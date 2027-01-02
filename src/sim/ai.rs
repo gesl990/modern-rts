@@ -22,14 +22,14 @@ impl SimWorld {
         let diff = difficulty;
 
         // 1. Base building plan (counts include under-construction so we never double-place).
-        let e_plant = if faction == Faction::HeavyBrigade { BuildingKind::EnergyPlant } else { BuildingKind::FusionCell };
-        let c_plant = if faction == Faction::HeavyBrigade { BuildingKind::ComputeCenter } else { BuildingKind::EdgeCompute };
-        let f1 = if faction == Faction::HeavyBrigade { BuildingKind::ArmorFactory } else { BuildingKind::DroneAssembly };
-        let radar = if faction == Faction::HeavyBrigade { BuildingKind::RadarStation } else { BuildingKind::RelayMast };
-        let f2 = if faction == Faction::HeavyBrigade { BuildingKind::ArtilleryYard } else { BuildingKind::AeroHive };
-        let ciws = if faction == Faction::HeavyBrigade { BuildingKind::CiwsSite } else { BuildingKind::MicroCiws };
-        let laser = if faction == Faction::HeavyBrigade { BuildingKind::LaserSite } else { BuildingKind::LaserNest };
-        let ew = if faction == Faction::HeavyBrigade { BuildingKind::EwStation } else { BuildingKind::JammerNode };
+        let e_plant = match faction { Faction::IronPact => BuildingKind::EnergyPlant, Faction::AutoSwarm => BuildingKind::FusionCell, Faction::ProxyForce => BuildingKind::ProxyGenerator };
+        let c_plant = match faction { Faction::IronPact => BuildingKind::ComputeCenter, Faction::AutoSwarm => BuildingKind::EdgeCompute, Faction::ProxyForce => BuildingKind::ProxyCachePit };
+        let f1 = match faction { Faction::IronPact => BuildingKind::ArmorFactory, Faction::AutoSwarm => BuildingKind::DroneAssembly, Faction::ProxyForce => BuildingKind::ProxyGarage };
+        let radar = match faction { Faction::IronPact => BuildingKind::RadarStation, Faction::AutoSwarm => BuildingKind::RelayMast, Faction::ProxyForce => BuildingKind::ProxyScanner };
+        let f2 = match faction { Faction::IronPact => BuildingKind::ArtilleryYard, Faction::AutoSwarm => BuildingKind::AeroHive, Faction::ProxyForce => BuildingKind::ProxyDroneShop };
+        let ciws = match faction { Faction::IronPact => BuildingKind::CiwsSite, Faction::AutoSwarm => BuildingKind::MicroCiws, Faction::ProxyForce => BuildingKind::ProxyManpad };
+        let laser = match faction { Faction::IronPact => BuildingKind::LaserSite, Faction::AutoSwarm => BuildingKind::LaserNest, Faction::ProxyForce => BuildingKind::ProxySniperNest };
+        let ew = match faction { Faction::IronPact => BuildingKind::EwStation, Faction::AutoSwarm => BuildingKind::JammerNode, Faction::ProxyForce => BuildingKind::ProxyIedField };
 
         let mins = (self.tick as u32 / 3600) as usize; // +1 desired tier every 3 minutes
         let wants: Vec<(BuildingKind, usize)> = vec![
@@ -56,24 +56,27 @@ impl SimWorld {
         }
 
         // 2. Unit production mix.
-        let recon_kind = if faction == Faction::HeavyBrigade { UnitKind::BrigadeRecon } else { UnitKind::SwarmRecon };
-        let mcv_kind = if faction == Faction::HeavyBrigade { UnitKind::BrigadeMcv } else { UnitKind::SwarmMcv };
+        let recon_kind = match faction { Faction::IronPact => UnitKind::BrigadeRecon, Faction::AutoSwarm => UnitKind::SwarmRecon, Faction::ProxyForce => UnitKind::ProxyMotorbike };
+        let mcv_kind = match faction { Faction::IronPact => UnitKind::BrigadeMcv, Faction::AutoSwarm => UnitKind::SwarmMcv, Faction::ProxyForce => UnitKind::ProxyCommandTruck };
         if self.count_units(t, recon_kind) < (3 + diff.min(1) as usize) {
             self.apply_cmd(t, &Cmd::QueueUnit { unit: recon_kind });
         }
         if self.count_units(t, mcv_kind) == 0 && self.tick > 900 {
             self.apply_cmd(t, &Cmd::QueueUnit { unit: mcv_kind });
         }
-        let pools: Vec<(BuildingKind, &[UnitKind])> = if faction == Faction::HeavyBrigade {
-            vec![
-                (BuildingKind::ArmorFactory, &[UnitKind::BrigadeMbt, UnitKind::BrigadeMbt, UnitKind::BrigadeIfv, UnitKind::BrigadeLaserAd, UnitKind::BrigadeCiws, UnitKind::BrigadeMbt, UnitKind::BrigadeEw]),
+        let pools: Vec<(BuildingKind, &[UnitKind])> = match faction {
+            Faction::IronPact => vec![
+                (BuildingKind::ArmorFactory, &[UnitKind::BrigadeMbt, UnitKind::BrigadeMbt, UnitKind::BrigadeIfv, UnitKind::BrigadeLaserAd, UnitKind::BrigadeCiws, UnitKind::BrigadeMbt, UnitKind::BrigadeEw] as &[UnitKind]),
                 (BuildingKind::ArtilleryYard, &[UnitKind::BrigadeLmr, UnitKind::BrigadeHowitzer, UnitKind::BrigadeMlrs, UnitKind::BrigadeLmr]),
-            ]
-        } else {
-            vec![
-                (BuildingKind::DroneAssembly, &[UnitKind::SwarmUgv, UnitKind::SwarmLmr, UnitKind::SwarmUgv, UnitKind::SwarmCiws, UnitKind::SwarmRocket, UnitKind::SwarmHeavy, UnitKind::SwarmLmr]),
+            ],
+            Faction::AutoSwarm => vec![
+                (BuildingKind::DroneAssembly, &[UnitKind::SwarmUgv, UnitKind::SwarmLmr, UnitKind::SwarmUgv, UnitKind::SwarmCiws, UnitKind::SwarmRocket, UnitKind::SwarmHeavy, UnitKind::SwarmLmr] as &[UnitKind]),
                 (BuildingKind::AeroHive, &[UnitKind::SwarmFpv, UnitKind::SwarmBomber, UnitKind::SwarmFpv, UnitKind::SwarmJammer, UnitKind::SwarmFpv]),
-            ]
+            ],
+            Faction::ProxyForce => vec![
+                (BuildingKind::ProxyGarage, &[UnitKind::ProxyGunTruck, UnitKind::ProxyRocketTruck, UnitKind::ProxyGunTruck, UnitKind::ProxyManpads, UnitKind::ProxyRocketTruck] as &[UnitKind]),
+                (BuildingKind::ProxyDroneShop, &[UnitKind::ProxySuicideDrone, UnitKind::ProxyFpvTeam, UnitKind::ProxySuicideDrone, UnitKind::ProxyFpvTeam]),
+            ],
         };
         for (bkind, pool) in pools {
             // Find producers of this kind with open queue slots; queue one unit each.
@@ -102,7 +105,7 @@ impl SimWorld {
             .min_by_key(|(_, (x, z))| (x - my_spawn.0).pow(2) + (z - my_spawn.1).pow(2))
             .map(|(_, p)| *p).unwrap_or(my_spawn);
         let hq_pos = self.buildings.iter().flatten()
-            .find(|b| b.team == t && matches!(b.kind, BuildingKind::BrigadeHq | BuildingKind::SwarmHive))
+            .find(|b| b.team == t && matches!(b.kind, BuildingKind::BrigadeHq | BuildingKind::SwarmHive | BuildingKind::ProxyCave))
             .map(|b| b.center_sub())
             .unwrap_or((sub_from_cell(my_spawn.0), sub_from_cell(my_spawn.1)));
 
@@ -234,7 +237,7 @@ impl SimWorld {
     fn find_ai_build_spot(&self, team: u8, kind: BuildingKind) -> Option<(i32, i32)> {
         // Anchor around main base centroid or HQ position.
         let anchor = self.buildings.iter().flatten()
-            .find(|b| b.team == team && matches!(b.kind, BuildingKind::BrigadeHq | BuildingKind::SwarmHive) && b.completed())
+            .find(|b| b.team == team && matches!(b.kind, BuildingKind::BrigadeHq | BuildingKind::SwarmHive | BuildingKind::ProxyCave) && b.completed())
             .or_else(|| self.buildings.iter().flatten().find(|b| b.team == team && b.completed()));
         let (ax, az) = anchor.map(|b| (b.x + b.kind.def().w as i32 / 2, b.z + b.kind.def().h as i32 / 2))?;
         for r in 2..20i32 {

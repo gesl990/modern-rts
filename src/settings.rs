@@ -25,7 +25,7 @@ impl Default for GameSettings {
             lan_port: crate::net::DEFAULT_LAN_PORT,
             lan_ip: "127.0.0.1".into(),
             difficulty: 1,
-            my_faction: Faction::HeavyBrigade,
+            my_faction: Faction::IronPact,
             map_id: 0,
             volume: 0.65,
             game_speed: 1,

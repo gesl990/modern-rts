@@ -269,7 +269,7 @@ mod tests {
 
     fn world() -> SimWorld {
         SimWorld::new(MatchConfig {
-            map_id: 0, factions: [Faction::HeavyBrigade, Faction::Swarm],
+            map_id: 0, factions: [Faction::IronPact, Faction::AutoSwarm],
             ai_enabled: [false, true], difficulty: 1, seed: 42,
         })
     }

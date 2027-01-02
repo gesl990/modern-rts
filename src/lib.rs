@@ -103,7 +103,7 @@ fn autostart_for_dev(
 
     let map_id = std::env::var("RTS_MAP_ID").ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(settings.map_id);
     let swarm_local = std::env::var("RTS_FACTION").ok().as_deref() == Some("swarm");
-    let factions = [Faction::HeavyBrigade, Faction::Swarm];
+    let factions = [Faction::IronPact, Faction::AutoSwarm];
     let local_team = if swarm_local { 1 } else { 0 };
     let has_demo_flag = demo_env.is_some();
     let demo = demo_env.or_else(|| if shot_auto { Some("base".into()) } else { None });

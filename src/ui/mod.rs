@@ -67,8 +67,8 @@ impl Default for MenuState {
     fn default() -> Self {
         Self {
             page: MenuPage::Home,
-            faction: Faction::HeavyBrigade,
-            opponent_faction: Faction::Swarm,
+            faction: Faction::IronPact,
+            opponent_faction: Faction::AutoSwarm,
             extra_opponents: Vec::new(),
             teams: (0..MAX_SEATS as u8).collect(),
             commanders: vec![Default::default(); MAX_SEATS - 1],
@@ -458,9 +458,9 @@ fn page_home(p: &mut ChildSpawnerCommands, icons: &IconBank, ms: &MenuState) {
     }
     p.spawn(Node { height: px(6.0), ..default() });
     p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(12.0), ..default() }).with_children(|row| {
-        for f in [Faction::HeavyBrigade, Faction::Swarm] {
-            let badge = if f == Faction::HeavyBrigade { "f_0" } else { "f_1" };
-            let accent = if f == Faction::HeavyBrigade { Color::srgb(0.36, 0.66, 0.95) } else { AMBER };
+        for f in [Faction::IronPact, Faction::AutoSwarm, Faction::ProxyForce] {
+            let badge = if f == Faction::IronPact { "f_0" } else { "f_1" };
+            let accent = if f == Faction::IronPact { Color::srgb(0.36, 0.66, 0.95) } else { AMBER };
             row.spawn(Node {
                 width: px(248.0), flex_direction: FlexDirection::Column, padding: UiRect::all(px(12.0)),
                 border: UiRect::all(px(1.0)), row_gap: px(6.0), ..default()
@@ -481,9 +481,9 @@ fn page_home(p: &mut ChildSpawnerCommands, icons: &IconBank, ms: &MenuState) {
 fn page_single(p: &mut ChildSpawnerCommands, ms: &MenuState, icons: &IconBank) {
     p.spawn(bold_text("选择作战阵营（原创架空设定）", 17.0, CYAN));
     p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(10.0), ..default() }).with_children(|row| {
-        for f in [Faction::HeavyBrigade, Faction::Swarm] {
+        for f in [Faction::IronPact, Faction::AutoSwarm, Faction::ProxyForce] {
             let active = ms.faction == f;
-            let badge = if f == Faction::HeavyBrigade { "f_0" } else { "f_1" };
+            let badge = if f == Faction::IronPact { "f_0" } else { "f_1" };
             row.spawn(btn_base(UiAction::PickFaction(f), 248.0, 76.0, active)).with_children(|c| {
                 c.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8.0), ..default() }).with_children(|r| {
                     r.spawn((ImageNode::new(icons.get(badge)), Node { width: px(32.0), height: px(32.0), ..default() }));
@@ -564,7 +564,7 @@ fn page_single(p: &mut ChildSpawnerCommands, ms: &MenuState, icons: &IconBank) {
     });
     p.spawn(bold_text("对手阵营", 17.0, CYAN));
     p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8.0), ..default() }).with_children(|row| {
-        for f in [Faction::HeavyBrigade, Faction::Swarm] {
+        for f in [Faction::IronPact, Faction::AutoSwarm, Faction::ProxyForce] {
             row.spawn(btn_base(UiAction::PickOpponentFaction(f), 164.0, 36.0, ms.opponent_faction == f))
                 .with_child(text(f.name_zh(), 13.0, TEXT_MAIN));
         }
@@ -779,7 +779,7 @@ fn page_lan(p: &mut ChildSpawnerCommands, ms: &MenuState, lan: Option<&LanSessio
     });
     p.spawn(bold_text("我方联机阵营", 14.0, TEXT_MAIN));
     p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(8.0), ..default() }).with_children(|row| {
-        for f in [Faction::HeavyBrigade, Faction::Swarm] {
+        for f in [Faction::IronPact, Faction::AutoSwarm, Faction::ProxyForce] {
             row.spawn(btn_base(UiAction::PickFaction(f), 246.0, 38.0, ms.faction == f)).with_child(text(f.name_zh(), 13.0, TEXT_MAIN));
         }
     });
@@ -888,7 +888,7 @@ fn enter_hud_ui(
             flex_direction: FlexDirection::Row, align_items: AlignItems::Center, padding: UiRect::axes(px(16.0), px(0.0)),
             column_gap: px(20.0), border: UiRect::bottom(px(1.0)), ..default()
         }).insert(BackgroundColor(BG_PANEL)).insert(BorderColor::all(BORDER)).with_children(|bar| {
-            bar.spawn(bold_text(format!("{} 指挥部", faction.name_zh()), 14.0, if faction == Faction::HeavyBrigade { Color::srgb(0.45, 0.75, 1.0) } else { AMBER }));
+            bar.spawn(bold_text(format!("{} 指挥部", faction.name_zh()), 14.0, match faction { Faction::IronPact => Color::srgb(0.45, 0.75, 1.0), Faction::AutoSwarm => AMBER, Faction::ProxyForce => Color::srgb(0.85, 0.75, 0.3) }));
             bar.spawn(text("能源 0 (+0/秒)", 15.0, TEXT_MAIN)).insert((HudSlot::Energy, BoldText));
             bar.spawn(text("算力 0 (+0/秒)", 15.0, TEXT_MAIN)).insert((HudSlot::Compute, BoldText));
             bar.spawn(text("电力 0 / 0", 14.0, GREEN_OK)).insert(HudSlot::Power);
@@ -1510,7 +1510,7 @@ fn on_ui_action(
         }
         UiAction::ToggleOpponentFaction(i) => {
             if let Some(o) = ms.extra_opponents.get_mut(*i) {
-                o.faction = if o.faction == Faction::HeavyBrigade { Faction::Swarm } else { Faction::HeavyBrigade };
+                o.faction = match o.faction { Faction::IronPact => Faction::AutoSwarm, Faction::AutoSwarm => Faction::ProxyForce, Faction::ProxyForce => Faction::IronPact };
             }
         }
         UiAction::CycleTeam(i) => {
@@ -1562,7 +1562,7 @@ fn on_ui_action(
         }
         UiAction::LanHost => {
             let mut l = match LanManager::start_host(ms.port(), ms.name_str.clone(), 0, ms.faction) {
-                Ok(mut l) => { l.my_faction = ms.faction; l.factions = [ms.faction, if ms.faction == Faction::HeavyBrigade { Faction::Swarm } else { Faction::HeavyBrigade }]; l },
+                Ok(mut l) => { l.my_faction = ms.faction; l.factions = [ms.faction, match ms.faction { Faction::IronPact => Faction::AutoSwarm, Faction::AutoSwarm => Faction::IronPact, Faction::ProxyForce => Faction::IronPact }]; l },
                 Err(e) => { ms.note = e; return; }
             };
             l.map_id = ms.map_id;
@@ -1595,7 +1595,7 @@ fn on_ui_action(
         UiAction::LanAddAi => {
             if let Some(mut l) = lan {
                 if l.0.phase == LanPhase::HostingLobby && l.0.extra_opponents.len() < MAX_SEATS - 2 {
-                    let faction = if l.0.extra_opponents.len() % 2 == 0 { Faction::HeavyBrigade } else { Faction::Swarm };
+                    let faction = if l.0.extra_opponents.len() % 2 == 0 { Faction::IronPact } else { Faction::AutoSwarm };
                     l.0.extra_opponents.push(LocalOpponent { faction, difficulty: ms.difficulty });
                     let unused = (0..MAX_SEATS as u8).find(|t| !l.0.teams.contains(t)).unwrap_or(0);
                     l.0.teams.push(unused);
@@ -1614,7 +1614,7 @@ fn on_ui_action(
             if let Some(mut l) = lan {
                 if l.0.phase == LanPhase::HostingLobby {
                     if let Some(o) = l.0.extra_opponents.get_mut(*i) {
-                        o.faction = if o.faction == Faction::HeavyBrigade { Faction::Swarm } else { Faction::HeavyBrigade };
+                        o.faction = match o.faction { Faction::IronPact => Faction::AutoSwarm, Faction::AutoSwarm => Faction::ProxyForce, Faction::ProxyForce => Faction::IronPact };
                     }
                 }
             }

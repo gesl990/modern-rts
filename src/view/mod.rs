@@ -414,7 +414,7 @@ fn setup_menu_diorama(
 
     let cfg = crate::sim::MatchConfig {
         map_id: 0,
-        factions: [crate::rules::defs::Faction::HeavyBrigade, crate::rules::defs::Faction::Swarm],
+        factions: [crate::rules::defs::Faction::IronPact, crate::rules::defs::Faction::AutoSwarm],
         ai_enabled: [false, false], difficulty: 0, seed: 7,
     };
     let world = SimWorld::new(cfg);

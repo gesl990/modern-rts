@@ -377,7 +377,7 @@ impl LanManager {
             socket, local_addr, phase: LanPhase::HostingLobby, player_name: name, my_faction: faction,
             port, rooms: Vec::new(), peer_addr: None, peer_name: String::new(),
             status: format!("局域网房间已开启（UDP 端口 {port}），等待队友加入…"),
-            core: None, match_config: None, seed, map_id, factions: [faction, if faction == Faction::HeavyBrigade { Faction::Swarm } else { Faction::HeavyBrigade }],
+            core: None, match_config: None, seed, map_id, factions: [faction, if faction == Faction::ProxyForce { Faction::IronPact } else if faction == Faction::IronPact { Faction::AutoSwarm } else { Faction::IronPact }],
             extra_opponents: Vec::new(), teams: vec![0, 1], client_started: false,
             client_ready: false, join_target: None,
             last_beacon_sent: Instant::now() - Duration::from_secs(1),
@@ -389,10 +389,10 @@ impl LanManager {
         let socket = Self::bind_nonblocking("0.0.0.0:0").map_err(|e| format!("无法打开UDP发现端口: {e}"))?;
         let local_addr = socket.local_addr().map_err(|e| e.to_string())?;
         Ok(Self {
-            socket, local_addr, phase: LanPhase::Discovering, player_name: name, my_faction: Faction::Swarm,
+            socket, local_addr, phase: LanPhase::Discovering, player_name: name, my_faction: Faction::AutoSwarm,
             port, rooms: Vec::new(), peer_addr: None, peer_name: String::new(),
             status: "正在搜索局域网内的主机房间…（也可手动输入IP直接加入）".into(),
-            core: None, match_config: None, seed: 0, map_id: 0, factions: [Faction::HeavyBrigade, Faction::Swarm],
+            core: None, match_config: None, seed: 0, map_id: 0, factions: [Faction::IronPact, Faction::AutoSwarm],
             extra_opponents: Vec::new(), teams: vec![0, 1], client_started: false,
             client_ready: false, join_target: None,
             last_beacon_sent: Instant::now() - Duration::from_secs(2),
@@ -705,7 +705,7 @@ mod tests {
         let mut host = LockstepCore::new(CoreRole::Host, 0);
         let mut client = LockstepCore::new(CoreRole::Client(1), 1);
         let mut rng = TestRng(0xABCDEF12345);
-        let cfg = MatchConfig { map_id: 0, factions: [Faction::HeavyBrigade, Faction::Swarm], ai_enabled: [false, false], difficulty: 1, seed: 99 };
+        let cfg = MatchConfig { map_id: 0, factions: [Faction::IronPact, Faction::AutoSwarm], ai_enabled: [false, false], difficulty: 1, seed: 99 };
         let mut wh = SimWorld::new(cfg);
         let mut wc = SimWorld::new(cfg);
 
@@ -772,7 +772,7 @@ mod tests {
             let probe = UdpSocket::bind("127.0.0.1:0").unwrap();
             probe.local_addr().unwrap().port()
         };
-        let mut host = LanManager::start_host(port, "房主".into(), 1, Faction::HeavyBrigade).unwrap();
+        let mut host = LanManager::start_host(port, "房主".into(), 1, Faction::IronPact).unwrap();
         // Bind explicitly to 127.0.0.1 socket pair for deterministic loopback delivery on CI too.
         let h_sock = UdpSocket::bind("127.0.0.1:0").unwrap();
         h_sock.set_nonblocking(true).unwrap();
@@ -781,7 +781,7 @@ mod tests {
         host.local_addr = h_addr;
         host.port = h_addr.port();
 
-        let mut client = LanManager::start_join(host.port, "127.0.0.1", "玩家B".into(), Faction::Swarm).unwrap();
+        let mut client = LanManager::start_join(host.port, "127.0.0.1", "玩家B".into(), Faction::AutoSwarm).unwrap();
         // Redirect client socket to 127.0.0.1 ephemeral (already bound 0.0.0.0:0) — works fine.
         for _ in 0..60 {
             host.pump();
@@ -791,8 +791,8 @@ mod tests {
         }
         assert_eq!(client.phase, LanPhase::ClientLobby, "client failed UDP handshake: {}", client.status);
         host.extra_opponents = vec![
-            LocalOpponent { faction: Faction::HeavyBrigade, difficulty: 0 },
-            LocalOpponent { faction: Faction::Swarm, difficulty: 2 },
+            LocalOpponent { faction: Faction::IronPact, difficulty: 0 },
+            LocalOpponent { faction: Faction::AutoSwarm, difficulty: 2 },
         ];
         host.teams = vec![0, 1, 0, 1];
         host.start_match().unwrap();

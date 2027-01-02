@@ -53,7 +53,7 @@ impl Default for PendingMatch {
         Self {
             config: MatchConfig {
                 map_id: 0,
-                factions: [Faction::HeavyBrigade, Faction::Swarm],
+                factions: [Faction::IronPact, Faction::AutoSwarm],
                 ai_enabled: [false, true],
                 difficulty: 1,
                 seed: 20261229,
@@ -366,9 +366,15 @@ fn apply_base_demo(world: &mut SimWorld, team: u8, rig: &mut CameraRig) {
         BuildingKind::FusionCell, BuildingKind::RelayMast, BuildingKind::AeroHive,
         BuildingKind::MicroCiws, BuildingKind::LaserNest, BuildingKind::JammerNode, BuildingKind::EdgeCompute,
     ];
-    place_base_cluster(world, team, spawn, if faction == Faction::HeavyBrigade { heavy_types } else { swarm_types });
+    let proxy_types: &[BuildingKind] = &[
+        BuildingKind::ProxyGenerator, BuildingKind::ProxyCachePit, BuildingKind::ProxyGarage,
+        BuildingKind::ProxyGenerator, BuildingKind::ProxyScanner, BuildingKind::ProxyDroneShop,
+        BuildingKind::ProxyIedField, BuildingKind::ProxyManpad, BuildingKind::ProxySniperNest, BuildingKind::ProxyCachePit,
+    ];
+    let faction_types = |f: Faction| match f { Faction::IronPact => heavy_types, Faction::AutoSwarm => swarm_types, Faction::ProxyForce => proxy_types };
+    place_base_cluster(world, team, spawn, faction_types(faction));
     let other = 1 - team;
-    place_base_cluster(world, other, player_spawn_cells(world.config.map_id)[1], if world.players[1].faction == Faction::HeavyBrigade { heavy_types } else { swarm_types });
+    place_base_cluster(world, other, player_spawn_cells(world.config.map_id)[1], faction_types(world.players[1].faction));
 
     let blue_pool = [
         UnitKind::BrigadeMbt, UnitKind::BrigadeMbt, UnitKind::BrigadeIfv, UnitKind::BrigadeLaserAd,
@@ -380,7 +386,12 @@ fn apply_base_demo(world: &mut SimWorld, team: u8, rig: &mut CameraRig) {
         UnitKind::SwarmRocket, UnitKind::SwarmHeavy, UnitKind::SwarmFpv, UnitKind::SwarmBomber,
         UnitKind::SwarmLmr, UnitKind::SwarmRecon, UnitKind::SwarmJammer, UnitKind::SwarmHeavy,
     ];
-    let pool: &[UnitKind] = if faction == Faction::HeavyBrigade { &blue_pool } else { &orange_pool };
+    let proxy_pool = [
+        UnitKind::ProxyGunTruck, UnitKind::ProxyRocketTruck, UnitKind::ProxyGunTruck, UnitKind::ProxyManpads,
+        UnitKind::ProxySuicideDrone, UnitKind::ProxyRpgSquad, UnitKind::ProxyFpvTeam, UnitKind::ProxyMotorbike,
+        UnitKind::ProxyRocketTruck, UnitKind::ProxyMotorbike, UnitKind::ProxySniper, UnitKind::ProxySuicideDrone,
+    ];
+    let pool: &[UnitKind] = match faction { Faction::IronPact => &blue_pool, Faction::AutoSwarm => &orange_pool, Faction::ProxyForce => &proxy_pool };
     for (i, &uk) in pool.iter().enumerate() {
         let col = i as i32 % 5;
         let row = i as i32 / 5;
@@ -470,7 +481,7 @@ fn apply_strike_demo(world: &mut SimWorld, team: u8, rig: &mut CameraRig) {
 
     // Wide, well-spaced MLRS + LMR firing line on west bank (avoids stacking loiter circles).
     let mut artillery = Vec::new();
-    let rocket_k = if world.players[team as usize].faction == crate::rules::defs::Faction::HeavyBrigade { UnitKind::BrigadeMlrs } else { UnitKind::SwarmRocket };
+    let rocket_k = match world.players[team as usize].faction { crate::rules::defs::Faction::IronPact => UnitKind::BrigadeMlrs, _ => UnitKind::SwarmRocket };
     for i in 0..14 {
         let k = if i % 5 == 4 { UnitKind::BrigadeLmr } else { rocket_k };
         let cx = 23 + (i % 5) as i32 * 2;

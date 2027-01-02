@@ -65,7 +65,7 @@ fn pathfinding_crosses_river_only_on_bridges_and_best_effort() {
 
 #[test]
 fn fog_states_and_temporary_reveal_decay() {
-    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let mut sim = bare_sim([Faction::IronPact, Faction::AutoSwarm]);
     let rid = sim.spawn_unit(UnitKind::BrigadeRecon, 0, sub_from_cell(18), sub_from_cell(18));
     sim.recompute_power_and_fog();
     assert_eq!(sim.fog.vis_at(0, 18, 18), VISIBLE);
@@ -87,7 +87,7 @@ fn fog_states_and_temporary_reveal_decay() {
 
 #[test]
 fn dual_resource_economy_and_power_brownout() {
-    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let mut sim = bare_sim([Faction::IronPact, Faction::AutoSwarm]);
     let e0 = sim.players[0].energy;
     let c0 = sim.players[0].compute;
     run_ticks(&mut sim, 20, &[]); // 1 second
@@ -108,7 +108,7 @@ fn dual_resource_economy_and_power_brownout() {
 
 #[test]
 fn bvr_fire_requires_spotter_and_ew_cuts_link() {
-    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let mut sim = bare_sim([Faction::IronPact, Faction::AutoSwarm]);
     // Howitzer at (15,30); target EnergyPlant at (31,30) — 16 cells away (outside sight 9, inside range 20).
     sim.spawn_unit(UnitKind::BrigadeHowitzer, 0, sub_from_cell(15), sub_from_cell(30));
     let target = sim.spawn_building(BuildingKind::EnergyPlant, 1, 30, 29, true).unwrap();
@@ -135,7 +135,7 @@ fn bvr_fire_requires_spotter_and_ew_cuts_link() {
 #[test]
 fn laser_and_ciws_intercept_missiles_reducing_damage() {
     fn scenario(defend: bool) -> i32 {
-        let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+        let mut sim = bare_sim([Faction::IronPact, Faction::AutoSwarm]);
         let hq = sim.spawn_building(BuildingKind::BrigadeHq, 0, 19, 19, true).unwrap();
         if defend {
             sim.spawn_building(BuildingKind::LaserSite, 0, 17, 24, true);
@@ -166,7 +166,7 @@ fn laser_and_ciws_intercept_missiles_reducing_damage() {
 
 #[test]
 fn tank_aps_blocks_initial_missiles_but_can_be_saturated() {
-    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let mut sim = bare_sim([Faction::IronPact, Faction::AutoSwarm]);
     let mbt = sim.spawn_unit(UnitKind::BrigadeMbt, 0, sub_from_cell(24), sub_from_cell(24));
     sim.recompute_power_and_fog();
     // Two incoming missiles -> APS absorbs both.
@@ -185,7 +185,7 @@ fn tank_aps_blocks_initial_missiles_but_can_be_saturated() {
 
 #[test]
 fn loitering_munition_swarm_loiters_then_dives_on_target() {
-    let mut sim = bare_sim([Faction::Swarm, Faction::HeavyBrigade]);
+    let mut sim = bare_sim([Faction::AutoSwarm, Faction::IronPact]);
     let launcher = sim.spawn_unit(UnitKind::SwarmLmr, 0, sub_from_cell(16), sub_from_cell(24));
     sim.recompute_power_and_fog();
     // Command AttackGround to launch loitering swarm toward point (30,24) with NO target there yet.
@@ -206,7 +206,7 @@ fn loitering_munition_swarm_loiters_then_dives_on_target() {
 
 #[test]
 fn ew_emp_paralyzes_drones_and_units_then_recovers() {
-    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let mut sim = bare_sim([Faction::IronPact, Faction::AutoSwarm]);
     let enemy = sim.spawn_unit(UnitKind::BrigadeIfv, 1, sub_from_cell(30), sub_from_cell(30));
     sim.recompute_power_and_fog();
     let mv = [Cmd::Move { units: vec![enemy], x: 42, z: 30, attack_move: false }];
@@ -226,7 +226,7 @@ fn ew_emp_paralyzes_drones_and_units_then_recovers() {
 
 #[test]
 fn mcv_deploy_building_placement_and_production_queue() {
-    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let mut sim = bare_sim([Faction::IronPact, Faction::AutoSwarm]);
     let mcv = sim.spawn_unit(UnitKind::BrigadeMcv, 0, sub_from_cell(26), sub_from_cell(20));
     sim.step(&[vec![Cmd::DeployMcv { units: vec![mcv] }], Vec::new()]);
     assert!(sim.has_completed_building(0, BuildingKind::BrigadeHq));
@@ -248,7 +248,7 @@ fn mcv_deploy_building_placement_and_production_queue() {
 
 #[test]
 fn determinism_identical_inputs_produce_identical_hashes() {
-    let cfg = super::MatchConfig { map_id: 1, factions: [Faction::HeavyBrigade, Faction::Swarm], ai_enabled: [false, true], difficulty: 2, seed: 777 };
+    let cfg = super::MatchConfig { map_id: 1, factions: [Faction::IronPact, Faction::AutoSwarm], ai_enabled: [false, true], difficulty: 2, seed: 777 };
     let mut a = SimWorld::new(cfg);
     let mut b = SimWorld::new(cfg);
     for t in 0..600u32 {
@@ -272,7 +272,7 @@ fn determinism_identical_inputs_produce_identical_hashes() {
 
 #[test]
 fn ai_commander_does_not_target_enemy_buildings_hidden_by_fog() {
-    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let mut sim = bare_sim([Faction::IronPact, Faction::AutoSwarm]);
     // Keep the enemy HQ outside every friendly vision source and assemble a full attack wave.
     let mut attackers = Vec::new();
     for i in 0..11 {
@@ -300,7 +300,7 @@ fn ai_commander_does_not_target_enemy_buildings_hidden_by_fog() {
 
 #[test]
 fn direct_fire_cannot_track_buildings_in_explored_but_hidden_cells() {
-    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let mut sim = bare_sim([Faction::IronPact, Faction::AutoSwarm]);
     let enemy_hq = sim.buildings.iter().flatten()
         .find(|building| building.team == 1)
         .expect("enemy HQ");
@@ -329,7 +329,7 @@ fn direct_fire_cannot_track_buildings_in_explored_but_hidden_cells() {
 
 #[test]
 fn firing_enemy_in_dark_shroud_is_not_globally_revealed() {
-    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let mut sim = bare_sim([Faction::IronPact, Faction::AutoSwarm]);
     let enemy = sim.spawn_unit(UnitKind::BrigadeIfv, 1, sub_from_cell(55), sub_from_cell(20));
     sim.recompute_power_and_fog();
     assert!(!sim.fog.cell_visible(0, 55, 20), "enemy position must start in shroud");
@@ -356,7 +356,7 @@ fn firing_enemy_in_dark_shroud_is_not_globally_revealed() {
 
 #[test]
 fn auto_acquire_does_not_stall_unit_beside_explored_hidden_building() {
-    let mut sim = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let mut sim = bare_sim([Faction::IronPact, Faction::AutoSwarm]);
     // Place both on the open west bank so no river lies between the move endpoints.
     let b = sim.spawn_building(BuildingKind::EnergyPlant, 1, 24, 18, true).unwrap();
     let bobj = sim.building(b).unwrap().clone();
@@ -383,8 +383,8 @@ fn auto_acquire_does_not_stall_unit_beside_explored_hidden_building() {
 
 #[test]
 fn state_hash_covers_tank_aps_cooldown_difference() {
-    let mut a = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
-    let mut b = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let mut a = bare_sim([Faction::IronPact, Faction::AutoSwarm]);
+    let mut b = bare_sim([Faction::IronPact, Faction::AutoSwarm]);
     let tank_a = a.spawn_unit(UnitKind::BrigadeMbt, 0, sub_from_cell(20), sub_from_cell(20));
     let tank_b = b.spawn_unit(UnitKind::BrigadeMbt, 0, sub_from_cell(20), sub_from_cell(20));
     a.recompute_power_and_fog();
@@ -399,10 +399,10 @@ fn state_hash_covers_tank_aps_cooldown_difference() {
 fn local_opponents_spawn_and_step_deterministically() {
     use super::seats::LocalOpponent;
     let extra = [
-        LocalOpponent { faction: Faction::HeavyBrigade, difficulty: 0 },
-        LocalOpponent { faction: Faction::Swarm, difficulty: 1 },
-        LocalOpponent { faction: Faction::HeavyBrigade, difficulty: 2 },
-        LocalOpponent { faction: Faction::Swarm, difficulty: 1 },
+        LocalOpponent { faction: Faction::IronPact, difficulty: 0 },
+        LocalOpponent { faction: Faction::AutoSwarm, difficulty: 1 },
+        LocalOpponent { faction: Faction::IronPact, difficulty: 2 },
+        LocalOpponent { faction: Faction::AutoSwarm, difficulty: 1 },
     ];
     for map_id in 0..8 {
         let cfg = super::MatchConfig { map_id, ..Default::default() };
@@ -428,7 +428,7 @@ fn local_match_ends_when_one_seat_remains() {
     use super::seats::LocalOpponent;
     let mut sim = SimWorld::new_with_opponents(
         super::MatchConfig::default(),
-        &[LocalOpponent { faction: Faction::Swarm, difficulty: 1 }],
+        &[LocalOpponent { faction: Faction::AutoSwarm, difficulty: 1 }],
     );
     sim.players[0].defeated = true;
     sim.players[1].defeated = true;
@@ -442,7 +442,7 @@ fn alliance_seats_share_visibility_and_victory() {
     use crate::sim::seats::LocalOpponent;
     let cfg = super::MatchConfig::default();
     let mut world = SimWorld::new_with_opponents(cfg, &[LocalOpponent {
-        faction: Faction::HeavyBrigade, difficulty: 1,
+        faction: Faction::IronPact, difficulty: 1,
     }]);
     assert!(!world.set_teams(&[0, 0, 0]));
     assert!(world.set_teams(&[0, 1, 0]));
@@ -471,7 +471,7 @@ fn battle_stats_count_losses_once() {
 
 #[test]
 fn rally_points_require_owned_completed_producers() {
-    let mut world = bare_sim([Faction::HeavyBrigade, Faction::Swarm]);
+    let mut world = bare_sim([Faction::IronPact, Faction::AutoSwarm]);
     let factory = world.spawn_building(BuildingKind::ArmorFactory, 0, 15, 15, true).unwrap();
     let unfinished = world.spawn_building(BuildingKind::ArmorFactory, 0, 20, 15, false).unwrap();
     let plant = world.spawn_building(BuildingKind::EnergyPlant, 0, 25, 15, true).unwrap();

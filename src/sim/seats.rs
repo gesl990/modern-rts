@@ -143,7 +143,7 @@ mod tests {
     use super::*;
 
     fn seat(id: u8, team: u8, controller: SeatController) -> SeatSpec {
-        SeatSpec { id, team, faction: if id % 2 == 0 { Faction::HeavyBrigade } else { Faction::Swarm }, controller }
+        SeatSpec { id, team, faction: if id % 2 == 0 { Faction::IronPact } else { Faction::AutoSwarm }, controller }
     }
 
     #[test]

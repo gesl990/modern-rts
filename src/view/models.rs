@@ -9,7 +9,7 @@ use bevy::color::LinearRgba;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::PrimitiveTopology;
 
-use crate::rules::defs::{BuildingKind, UnitKind};
+use crate::rules::defs::{BuildingKind, Faction, UnitKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
@@ -263,6 +263,10 @@ fn swarm_cols() -> ([f32; 3], [f32; 3], [f32; 3]) {
     // warm bronze-tan hull, dark chassis, vivid amber accent so Swarm reads clearly distinct from blue-steel Heavy
     ([0.44, 0.32, 0.20], [0.56, 0.40, 0.22], [1.0, 0.62, 0.12])
 }
+fn proxy_cols() -> ([f32; 3], [f32; 3], [f32; 3]) {
+    // sun-bleached sand hull, dusty tan deck, desert-yellow accent for the irregular militia
+    ([0.58, 0.48, 0.30], [0.70, 0.60, 0.38], [0.95, 0.78, 0.22])
+}
 
 fn tracked_base(hull: [f32; 3], up: [f32; 3], w: f32, len: f32) -> Vec<Part> {
     let mut parts = vec![
@@ -328,6 +332,8 @@ pub fn unit_hover_y(kind: UnitKind) -> f32 {
         UnitKind::SwarmFpv => 1.75,
         UnitKind::SwarmBomber => 3.15,
         UnitKind::SwarmJammer => 2.25,
+        UnitKind::ProxySuicideDrone => 1.75,
+        UnitKind::ProxyFpvTeam => 1.90,
         _ => 0.04,
     }
 }
@@ -335,8 +341,11 @@ pub fn unit_hover_y(kind: UnitKind) -> f32 {
 pub fn unit_model(kind: UnitKind, team: u8) -> ModelSpec {
     let team = kind.def().faction as u8; // model belongs to its own faction
     let _ = team;
-    let heavy = kind.def().faction as u8 == 0;
-    let (hull, up, accent) = if heavy { heavy_cols() } else { swarm_cols() };
+    let (hull, up, accent) = match kind.def().faction {
+        Faction::IronPact => heavy_cols(),
+        Faction::AutoSwarm => swarm_cols(),
+        Faction::ProxyForce => proxy_cols(),
+    };
     let mut parts = Vec::new();
     let mut turret_parts = Vec::new();
     let mut turret_offset = None;
@@ -591,6 +600,124 @@ pub fn unit_model(kind: UnitKind, team: u8) -> ModelSpec {
                 c(BARREL, [0.44, 0.30, -0.34], [0.09, 0.50, 0.09]).rot_x(std::f32::consts::FRAC_PI_2),
             ];
         }
+        // ---------------- ProxyForce ----------------
+        UnitKind::ProxyCommandTruck => {
+            parts = wheeled_base(hull, up, 4, 0.94, 1.38);
+            parts.push(b(up, [0.0, 0.74, -0.20], [0.74, 0.26, 0.56]));
+            parts.push(b([0.10, 0.12, 0.12], [0.0, 0.74, -0.50], [0.62, 0.20, 0.04]));
+            parts.push(c(GUNMETAL, [0.0, 1.10, 0.26], [0.05, 0.62, 0.05]));
+            parts.push(sph(accent, [0.0, 1.44, 0.26], 0.11).em(2.2));
+            parts.push(b(accent, [0.0, 0.44, -0.70], [0.70, 0.10, 0.03]).em(1.4));
+            parts.push(c(GUNMETAL, [-0.30, 0.80, 0.10], [0.16, 0.10, 0.16]));
+            parts.push(c(GUNMETAL, [0.30, 0.80, 0.10], [0.16, 0.10, 0.16]));
+        }
+        UnitKind::ProxyGunTruck => {
+            parts = wheeled_base(hull, up, 3, 0.82, 1.16);
+            parts.push(b(up, [0.0, 0.70, -0.22], [0.68, 0.22, 0.48]));
+            parts.push(b([0.10, 0.12, 0.12], [0.0, 0.72, -0.46], [0.56, 0.16, 0.04]));
+            turret_offset = Some(Vec3::new(0.0, 0.62, 0.16));
+            turret_parts = vec![
+                b(GUNMETAL, [0.0, 0.06, 0.0], [0.16, 0.16, 0.16]),
+                c(GUNMETAL, [0.0, 0.10, 0.0], [0.24, 0.06, 0.24]),
+                b(BARREL, [0.0, 0.16, -0.32], [0.05, 0.05, 0.62]),
+                b(BARREL, [0.0, 0.16, -0.10], [0.09, 0.14, 0.20]),
+                b(accent, [0.0, 0.20, 0.12], [0.12, 0.05, 0.12]).em(1.6),
+            ];
+        }
+        UnitKind::ProxyRocketTruck => {
+            parts = wheeled_base(hull, up, 3, 0.86, 1.24);
+            parts.push(b(up, [0.0, 0.68, -0.26], [0.70, 0.22, 0.44]));
+            parts.push(b([0.10, 0.12, 0.12], [0.0, 0.70, -0.50], [0.56, 0.16, 0.04]));
+            turret_offset = Some(Vec3::new(0.0, 0.58, 0.20));
+            turret_parts = vec![b(GUNMETAL, [0.0, 0.06, 0.0], [0.26, 0.14, 0.26])];
+            for x in [-0.15, 0.0, 0.15] {
+                for y in [0.16, 0.30] {
+                    turret_parts.push(c([0.30, 0.28, 0.24], [x, y, 0.02], [0.12, 0.80, 0.12]).rot_x(std::f32::consts::FRAC_PI_2 - 0.5));
+                    turret_parts.push(c(accent, [x, y + 0.18, -0.34], [0.11, 0.07, 0.11]).rot_x(std::f32::consts::FRAC_PI_2 - 0.5).em(1.4));
+                }
+            }
+        }
+        UnitKind::ProxyMotorbike => {
+            // Light motorbike scout with a single rider.
+            parts = vec![
+                b(hull, [0.0, 0.34, 0.0], [0.22, 0.18, 0.78]),
+                c(TRACK, [0.0, 0.20, -0.38], [0.22, 0.08, 0.22]).rot_z(std::f32::consts::FRAC_PI_2),
+                c(TRACK, [0.0, 0.20, 0.38], [0.22, 0.08, 0.22]).rot_z(std::f32::consts::FRAC_PI_2),
+                b(up, [0.0, 0.46, -0.14], [0.20, 0.10, 0.40]),
+                b(GUNMETAL, [0.0, 0.62, 0.02], [0.24, 0.30, 0.20]),
+                sph(hull, [0.0, 0.84, 0.02], 0.16),
+                b(accent, [0.0, 0.74, -0.10], [0.26, 0.06, 0.04]).em(1.6),
+                b(GUNMETAL, [0.0, 0.54, -0.44], [0.24, 0.04, 0.04]),
+            ];
+        }
+        UnitKind::ProxySuicideDrone => {
+            (parts, rotors) = quad_drone(hull, accent, 0.30);
+            parts.push(c([0.50, 0.28, 0.10], [0.0, -0.15, 0.0], [0.15, 0.24, 0.15]).em(0.4));
+            parts.push(b(accent, [0.0, -0.15, -0.09], [0.06, 0.06, 0.02]).em(2.0));
+            hover_y = 1.75;
+        }
+        UnitKind::ProxyFpvTeam => {
+            (parts, rotors) = quad_drone(up, accent, 0.33);
+            parts.push(c([0.52, 0.22, 0.10], [0.0, -0.16, 0.0], [0.14, 0.22, 0.14]).em(0.4));
+            parts.push(b(accent, [0.0, 0.08, 0.14], [0.08, 0.03, 0.08]).em(2.0));
+            hover_y = 1.90;
+        }
+        UnitKind::ProxyRpgSquad => {
+            // Three irregular fighters, one with a shoulder RPG tube.
+            for (x, z) in [(-0.24, 0.0), (0.0, -0.12), (0.24, 0.06)] {
+                parts.push(b(GUNMETAL, [x, 0.22, z], [0.12, 0.30, 0.12]));
+                parts.push(b(up, [x, 0.46, z], [0.22, 0.26, 0.16]));
+                parts.push(sph(hull, [x, 0.66, z], 0.15));
+                parts.push(b(accent, [x, 0.56, z - 0.08], [0.18, 0.05, 0.03]).em(1.0));
+            }
+            parts.push(c(GUNMETAL, [-0.16, 0.56, -0.36], [0.07, 0.84, 0.07]).rot_x(std::f32::consts::FRAC_PI_2 - 0.25));
+            parts.push(c(accent, [-0.16, 0.66, -0.76], [0.06, 0.10, 0.06]).rot_x(std::f32::consts::FRAC_PI_2 - 0.25).em(1.6));
+        }
+        UnitKind::ProxySniper => {
+            // Two camouflaged marksmen, one with a long rifle.
+            for (x, z) in [(-0.18, 0.02), (0.18, -0.08)] {
+                parts.push(b(TRACK, [x, 0.18, z], [0.16, 0.22, 0.16]));
+                parts.push(b(up, [x, 0.40, z], [0.24, 0.24, 0.18]));
+                parts.push(sph(hull, [x, 0.60, z], 0.14));
+                parts.push(b(accent, [x, 0.50, z - 0.09], [0.18, 0.04, 0.03]).em(0.8));
+            }
+            parts.push(b(GUNMETAL, [-0.18, 0.56, -0.48], [0.04, 0.04, 0.70]));
+            parts.push(b(BARREL, [-0.18, 0.56, -0.86], [0.03, 0.03, 0.26]));
+        }
+        UnitKind::ProxyManpads => {
+            // Two-man air-defence team with a shoulder launcher.
+            for (x, z) in [(-0.18, 0.04), (0.16, -0.02)] {
+                parts.push(b(GUNMETAL, [x, 0.22, z], [0.13, 0.30, 0.13]));
+                parts.push(b(up, [x, 0.46, z], [0.22, 0.26, 0.17]));
+                parts.push(sph(hull, [x, 0.66, z], 0.14));
+            }
+            parts.push(c(GUNMETAL, [0.16, 0.78, -0.14], [0.10, 0.78, 0.10]).rot_x(std::f32::consts::FRAC_PI_2 - 0.9));
+            parts.push(c(accent, [0.16, 0.98, -0.34], [0.08, 0.10, 0.08]).rot_x(std::f32::consts::FRAC_PI_2 - 0.9).em(2.0));
+        }
+        UnitKind::ProxyTunnelRaiders => {
+            // Compact raider cell with packs and a demolition charge.
+            for (x, z) in [(-0.26, 0.02), (0.0, -0.10), (0.26, 0.04)] {
+                parts.push(b(TRACK, [x, 0.20, z], [0.13, 0.28, 0.13]));
+                parts.push(b(hull, [x, 0.44, z], [0.24, 0.26, 0.18]));
+                parts.push(sph(up, [x, 0.64, z], 0.14));
+                parts.push(b(up, [x, 0.50, z + 0.12], [0.18, 0.24, 0.10]));
+                parts.push(b(accent, [x, 0.54, z - 0.09], [0.18, 0.04, 0.03]).em(1.0));
+            }
+            parts.push(b([0.50, 0.28, 0.10], [0.36, 0.20, -0.20], [0.18, 0.16, 0.18]).em(0.4));
+            parts.push(c(GUNMETAL, [-0.20, 0.50, -0.34], [0.05, 0.44, 0.05]).rot_x(std::f32::consts::FRAC_PI_2 - 0.3));
+        }
+        UnitKind::ProxyScudLauncher => {
+            parts = wheeled_base(hull, up, 4, 1.0, 1.62);
+            parts.push(b(up, [0.0, 0.70, -0.34], [0.76, 0.22, 0.42]));
+            parts.push(b([0.10, 0.12, 0.12], [0.0, 0.72, -0.58], [0.60, 0.16, 0.04]));
+            turret_offset = Some(Vec3::new(0.0, 0.66, 0.18));
+            turret_parts = vec![
+                b(GUNMETAL, [0.0, 0.06, 0.0], [0.30, 0.14, 0.30]),
+                c([0.42, 0.40, 0.34], [0.0, 0.30, -0.10], [0.22, 1.34, 0.22]).rot_x(0.42),
+                cone(accent, [0.0, 0.58, -0.82], [0.20, 0.30, 0.20]).rot_x(0.42).em(0.8),
+                b(accent, [0.0, 0.18, 0.22], [0.28, 0.05, 0.10]).em(1.4),
+            ];
+        }
     }
 
     ModelSpec { parts, turret_offset, turret_parts, rotors, hover_y }
@@ -598,8 +725,11 @@ pub fn unit_model(kind: UnitKind, team: u8) -> ModelSpec {
 
 pub fn building_model(kind: BuildingKind, team: u8) -> ModelSpec {
     let team = if kind.shared() { team } else { kind.def().faction as u8 };
-    let heavy = team == 0;
-    let (hull, up, accent) = if heavy { heavy_cols() } else { swarm_cols() };
+    let (hull, up, accent) = match team {
+        0 => heavy_cols(),
+        2 => proxy_cols(),
+        _ => swarm_cols(),
+    };
     let concrete = [0.28, 0.30, 0.32];
     let dark_concrete = [0.20, 0.22, 0.24];
     let w = kind.def().w as f32;
@@ -799,6 +929,142 @@ pub fn building_model(kind: BuildingKind, team: u8) -> ModelSpec {
             ]));
             parts.push(c(accent, [-0.44, 0.96, 0.35], [0.05, 0.72, 0.05]).em(1.4));
             parts.push(c(accent, [0.44, 0.96, 0.35], [0.05, 0.72, 0.05]).em(1.4));
+        }
+        // ---------------- ProxyForce ----------------
+        BuildingKind::ProxyCave => {
+            // Low fortified command bunker dug into a sandbagged mound.
+            parts.extend([
+                b(hull, [0.0, 0.44, 0.0], [span * 0.92, 0.56, span * 0.92]),
+                b(up, [0.0, 0.82, -0.10], [span * 0.70, 0.26, span * 0.66]),
+                b([0.07, 0.08, 0.09], [0.0, 0.42, -span * 0.40], [span * 0.30, 0.42, 0.06]),
+                b(accent, [0.0, 0.68, -span * 0.42], [span * 0.36, 0.06, 0.05]).em(1.6),
+                c(GUNMETAL, [span * 0.28, 1.02, 0.18], [0.06, 0.86, 0.06]),
+                sph(accent, [span * 0.28, 1.48, 0.18], 0.11).em(2.0),
+            ]);
+            for x in [-0.72_f32, -0.36, 0.0, 0.36, 0.72] {
+                parts.push(b([0.48, 0.42, 0.28], [x * span * 0.5, 0.22, span * 0.40], [span * 0.14, 0.16, 0.22]));
+            }
+            rotors.push((Vec3::new(-span * 0.26, 1.0, -0.10), vec![
+                b(GUNMETAL, [0.0, 0.0, 0.0], [0.06, 0.06, 0.06]),
+                b(up, [0.0, 0.06, 0.0], [0.56, 0.05, 0.08]),
+                b(up, [0.0, 0.06, 0.0], [0.08, 0.05, 0.56]),
+            ]));
+        }
+        BuildingKind::ProxyGenerator => {
+            parts.extend([
+                b(hull, [0.0, 0.44, 0.0], [span * 0.86, 0.54, span * 0.70]),
+                b(GUNMETAL, [0.0, 0.86, 0.10], [span * 0.42, 0.30, span * 0.42]),
+                c(GUNMETAL, [-span * 0.26, 0.96, 0.26], [0.16, 0.62, 0.16]),
+                c(GUNMETAL, [span * 0.26, 0.96, 0.26], [0.16, 0.62, 0.16]),
+                c([0.10, 0.10, 0.10], [-span * 0.26, 1.28, 0.26], [0.18, 0.05, 0.18]),
+                c([0.10, 0.10, 0.10], [span * 0.26, 1.28, 0.26], [0.18, 0.05, 0.18]),
+                b(accent, [0.0, 0.52, -span * 0.36], [span * 0.56, 0.10, 0.04]).em(1.8),
+            ]);
+            parts.push(c([0.50, 0.42, 0.24], [0.0, 0.56, span * 0.30], [0.42, 0.34, 0.42]));
+        }
+        BuildingKind::ProxyCachePit => {
+            parts.extend([
+                b(hull, [0.0, 0.36, 0.0], [span * 0.80, 0.42, span * 0.72]),
+                b(up, [0.0, 0.62, 0.0], [span * 0.60, 0.14, span * 0.54]),
+            ]);
+            for (x, z) in [(-0.34_f32, -0.20_f32), (0.0, -0.24), (0.34, -0.16), (-0.30, 0.22), (0.08, 0.20), (0.40, 0.18)] {
+                parts.push(b([0.44, 0.36, 0.22], [x * span * 0.5, 0.32, z * span * 0.5], [0.28, 0.26, 0.28]));
+                parts.push(b(accent, [x * span * 0.5, 0.46, z * span * 0.5], [0.20, 0.03, 0.20]).em(0.8));
+            }
+        }
+        BuildingKind::ProxyDroneShop => {
+            parts.extend([
+                b(hull, [0.0, 0.42, 0.0], [span * 0.84, 0.56, span * 0.76]),
+                b(up, [0.0, 0.78, 0.0], [span * 0.88, 0.10, span * 0.80]),
+                b([0.07, 0.08, 0.09], [0.0, 0.40, -span * 0.38], [span * 0.44, 0.46, 0.05]),
+                b(accent, [0.0, 0.66, -span * 0.40], [span * 0.50, 0.06, 0.05]).em(1.8),
+            ]);
+            for x in [-0.30_f32, 0.30] {
+                parts.push(cone(accent, [x, 1.00, 0.10], [0.20, 0.32, 0.20]).em(1.2));
+                parts.push(b(GUNMETAL, [x, 0.94, 0.10], [0.06, 0.20, 0.06]));
+            }
+        }
+        BuildingKind::ProxyGarage => {
+            parts.extend([
+                b(hull, [0.0, 0.46, 0.10], [span * 0.88, 0.62, span * 0.74]),
+                b(up, [0.0, 0.80, 0.10], [span * 0.92, 0.08, span * 0.78]),
+                b([0.07, 0.08, 0.09], [0.0, 0.40, -span * 0.30], [span * 0.50, 0.46, 0.05]),
+                b(accent, [0.0, 0.68, -span * 0.32], [span * 0.56, 0.06, 0.05]).em(1.6),
+            ]);
+            // Gantry hoist over a part-assembled pickup frame.
+            parts.push(b(GUNMETAL, [-span * 0.36, 0.98, 0.12], [0.08, 0.60, 0.08]));
+            parts.push(b(GUNMETAL, [span * 0.36, 0.98, 0.12], [0.08, 0.60, 0.08]));
+            parts.push(b(GUNMETAL, [0.0, 1.28, 0.12], [span * 0.78, 0.07, 0.08]));
+            parts.push(b(hull, [0.0, 0.30, 0.16], [0.50, 0.16, 0.86]));
+        }
+        BuildingKind::ProxyTunnel => {
+            // Timber-framed tunnel mouth in a sandbagged mound.
+            parts.extend([
+                b([0.46, 0.40, 0.26], [0.0, 0.30, 0.0], [span * 0.92, 0.36, span * 0.80]),
+                b([0.06, 0.06, 0.07], [0.0, 0.34, -span * 0.30], [span * 0.34, 0.40, 0.06]),
+                b([0.36, 0.26, 0.16], [-span * 0.20, 0.58, -span * 0.30], [0.08, 0.08, 0.10]),
+                b([0.36, 0.26, 0.16], [span * 0.20, 0.58, -span * 0.30], [0.08, 0.08, 0.10]),
+                b([0.36, 0.26, 0.16], [0.0, 0.64, -span * 0.30], [span * 0.48, 0.08, 0.10]),
+                b(accent, [0.0, 0.74, -span * 0.30], [span * 0.30, 0.05, 0.04]).em(1.4),
+            ]);
+            for x in [-0.42_f32, 0.42] {
+                parts.push(b([0.48, 0.42, 0.28], [x * span * 0.5, 0.16, span * 0.20], [span * 0.18, 0.14, 0.24]));
+            }
+        }
+        BuildingKind::ProxySniperNest => {
+            // Sandbagged hide with a camo-net canopy and firing slit.
+            parts.extend([
+                b(hull, [0.0, 0.26, 0.0], [span * 0.84, 0.30, span * 0.84]),
+                b([0.06, 0.07, 0.07], [0.0, 0.38, -span * 0.30], [span * 0.50, 0.12, 0.06]),
+                b(up, [0.0, 0.62, 0.0], [span * 0.80, 0.06, span * 0.80]).rot_x(0.08),
+                b(accent, [0.0, 0.56, -span * 0.40], [span * 0.34, 0.05, 0.04]).em(1.2),
+            ]);
+            for (x, z) in [(-0.40_f32, -0.34_f32), (0.40, -0.34), (-0.40, 0.34), (0.40, 0.34)] {
+                parts.push(c(GUNMETAL, [x * span, 0.44, z * span], [0.05, 0.44, 0.05]));
+            }
+            parts.push(b(BARREL, [0.0, 0.44, -span * 0.46], [0.035, 0.035, 0.50]));
+        }
+        BuildingKind::ProxyIedField => {
+            // Scattered buried charges, command wire and warning stakes.
+            for (x, z) in [(-0.36_f32, -0.28_f32), (0.0, -0.36), (0.38, -0.20), (-0.30, 0.14), (0.12, 0.06), (0.42, 0.26), (-0.10, 0.40)] {
+                parts.push(c([0.30, 0.28, 0.22], [x * span, 0.16, z * span], [0.22, 0.12, 0.22]));
+                parts.push(b(accent, [x * span, 0.23, z * span], [0.08, 0.03, 0.08]).em(1.2));
+            }
+            parts.push(c(GUNMETAL, [-0.36 * span, 0.30, -0.28 * span], [0.05, 0.30, 0.05]));
+            parts.push(c(GUNMETAL, [0.42 * span, 0.30, 0.26 * span], [0.05, 0.30, 0.05]));
+            parts.push(b(hull, [0.0, 0.30, 0.0], [0.10, 0.06, span * 0.76]).rot_y(0.7));
+        }
+        BuildingKind::ProxyManpad => {
+            parts.extend([
+                b(hull, [0.0, 0.32, 0.0], [span * 0.86, 0.40, span * 0.86]),
+                b(up, [0.0, 0.58, 0.0], [span * 0.62, 0.14, span * 0.62]),
+            ]);
+            for x in [-0.32_f32, 0.0, 0.32] {
+                parts.push(b([0.48, 0.42, 0.28], [x * span, 0.24, -span * 0.34], [span * 0.16, 0.16, 0.22]));
+            }
+            turret_offset = Some(Vec3::new(0.0, 0.70, 0.0));
+            turret_parts = vec![
+                b(GUNMETAL, [0.0, 0.06, 0.0], [0.24, 0.14, 0.24]),
+                c(GUNMETAL, [-0.12, 0.34, -0.08], [0.09, 0.78, 0.09]).rot_x(std::f32::consts::FRAC_PI_2 - 1.0),
+                c(GUNMETAL, [0.12, 0.34, -0.08], [0.09, 0.78, 0.09]).rot_x(std::f32::consts::FRAC_PI_2 - 1.0),
+                c(accent, [-0.12, 0.54, -0.24], [0.08, 0.08, 0.08]).rot_x(std::f32::consts::FRAC_PI_2 - 1.0).em(1.8),
+                c(accent, [0.12, 0.54, -0.24], [0.08, 0.08, 0.08]).rot_x(std::f32::consts::FRAC_PI_2 - 1.0).em(1.8),
+            ];
+        }
+        BuildingKind::ProxyScanner => {
+            // Tripod mast with a scavenged parabolic dish.
+            parts.extend([
+                b(hull, [0.0, 0.24, 0.0], [span * 0.70, 0.24, span * 0.70]),
+                c(GUNMETAL, [0.0, 0.80, 0.0], [0.14, 0.92, 0.14]),
+            ]);
+            for a in [0.0_f32, 2.094, 4.189] {
+                parts.push(b(GUNMETAL, [a.sin() * 0.26, 0.34, a.cos() * 0.26], [0.05, 0.52, 0.05]).rot_z(a.sin() * 0.4).rot_x(a.cos() * 0.4));
+            }
+            rotors.push((Vec3::new(0.0, 1.28, 0.0), vec![
+                c(GUNMETAL, [0.0, 0.04, 0.0], [0.16, 0.12, 0.16]),
+                b(up, [0.0, 0.16, -0.02], [0.96, 0.60, 0.08]).rot_x(-0.35),
+                b(accent, [0.0, 0.18, -0.07], [0.78, 0.42, 0.02]).rot_x(-0.35).em(1.8),
+            ]));
         }
     }
 
