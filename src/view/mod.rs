@@ -7,17 +7,18 @@ use std::collections::HashMap;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::ScalingMode;
-use bevy::image::{Image, ImageSampler};
+use bevy::image::{Image, ImageAddressMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::mesh::{Mesh, Mesh3d, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::mesh::Indices;
+use bevy::math::Affine2;
 use bevy::color::LinearRgba;
 
 use crate::core::fog::{EXPLORED, UNSEEN, VISIBLE};
 use crate::core::grid::{compound_perimeter, Terrain};
 use crate::core::{cell_from_sub, isqrt, MAP_H, MAP_W, SUB};
-use crate::rules::defs::{BuildingKind, UnitKind, WeaponKind};
+use crate::rules::defs::{BuildingKind, Faction, UnitKind, WeaponKind};
 use crate::rules::orders::Order;
 use crate::session::{
     local_viewer_team, set_viewer_team, AppPhase, BuildPlacement, CameraRig, GameSim, LocalSelection,
@@ -55,6 +56,20 @@ pub struct MatchSceneObject;
 
 #[derive(Component)]
 pub struct TerrainRoot;
+
+#[derive(Resource, Clone, Default)]
+pub struct TerrainMaterials {
+    mats: HashMap<u8, Handle<StandardMaterial>>,
+}
+
+impl TerrainMaterials {
+    pub fn get(&self, t: Terrain) -> Option<Handle<StandardMaterial>> {
+        self.mats.get(&(t as u8)).cloned()
+    }
+}
+
+#[derive(Component)]
+struct WaterSurface;
 
 #[derive(Component)]
 struct FogUnseenTag;
@@ -122,7 +137,7 @@ impl Plugin for ViewPlugin {
             .init_resource::<FxList>()
             .init_resource::<GhostCache>()
             .init_resource::<ModelCache>()
-            .add_systems(Startup, init_minimap_handle)
+            .add_systems(Startup, (init_minimap_handle, setup_terrain_materials))
             .add_systems(PostUpdate, ensure_hierarchy_components.before(bevy::app::ValidateParentHasComponentSystems))
             .add_systems(OnEnter(AppPhase::Match), (ensure_game_sim, setup_match_scene).chain())
             .add_systems(OnExit(AppPhase::Match), teardown_match_scene)
@@ -141,6 +156,7 @@ impl Plugin for ViewPlugin {
                 advance_fx_system,
                 spin_radars_and_rotors,
                 animate_water_glints,
+                scroll_water_uv,
                 update_placement_ghost,
                 update_minimap_texture,
             ).chain().run_if(in_state(AppPhase::Match)));
@@ -264,38 +280,51 @@ fn push_quad(pos: &mut Vec<[f32; 3]>, col: &mut Vec<[f32; 4]>, idx: &mut Vec<u32
     idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
 }
 
-/// A map-space texture adds fine variation between the simulation grid samples.
-/// It is generated once per scene and shared by the entire terrain mesh.
-fn terrain_detail_image(world: &SimWorld) -> Image {
-    const TEXELS_PER_CELL: usize = 8;
-    let w = MAP_W * TEXELS_PER_CELL;
-    let h = MAP_H * TEXELS_PER_CELL;
-    let mut data = vec![255u8; w * h * 4];
-    for z in 0..h {
-        for x in 0..w {
-            let gx = x as f32 / TEXELS_PER_CELL as f32;
-            let gz = z as f32 / TEXELS_PER_CELL as f32;
-            let terrain = world.grid.get_terrain(gx as i32, gz as i32);
-            let broad = smooth_noise(gx * 0.85 + 19.0, gz * 0.85 + 7.0);
-            let grain = (hash2(x as i32, z as i32) & 255) as f32 / 255.0;
-            let strength = match terrain {
-                Terrain::Grass | Terrain::Plain => 1.0,
-                Terrain::Rough | Terrain::Ridge => 1.15,
-                Terrain::Road | Terrain::Urban => 0.65,
-                _ => 0.35,
-            };
-            let value = (244.0 - strength * (26.0 * broad + 15.0 * grain)).clamp(0.0, 255.0) as u8;
-            let i = (z * w + x) * 4;
-            data[i..i + 4].copy_from_slice(&[value, value, value, 255]);
-        }
-    }
-    Image::new(
-        Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
-        TextureDimension::D2, data, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default(),
-    )
+const TERRAIN_TILE_REPEAT: f32 = 48.0;
+
+fn tiling_terrain_texture(asset_server: &AssetServer, path: &str) -> Handle<Image> {
+    asset_server.load_with_settings(path, |s: &mut ImageLoaderSettings| {
+        let mut desc = ImageSamplerDescriptor::linear();
+        desc.set_address_mode(ImageAddressMode::Repeat);
+        s.sampler = ImageSampler::Descriptor(desc);
+    })
 }
 
-fn build_terrain_mesh(world: &SimWorld) -> Mesh {
+/// One StandardMaterial per terrain type, textured with the procedural detail
+/// tiles in assets/textures/terrain/ (tiled every two cells via uv_transform).
+fn setup_terrain_materials(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let entries: [(Terrain, &str, f32, Color); 8] = [
+        (Terrain::Plain, "textures/terrain/dirt.png", 0.95, Color::WHITE),
+        (Terrain::Grass, "textures/terrain/grass.png", 0.95, Color::WHITE),
+        (Terrain::Road, "textures/terrain/road.png", 0.84, Color::WHITE),
+        (Terrain::Rough, "textures/terrain/dirt.png", 0.96, Color::srgb(0.94, 0.90, 0.82)),
+        (Terrain::Water, "textures/terrain/water.png", 0.18, Color::WHITE),
+        (Terrain::Ridge, "textures/terrain/ridge.png", 0.92, Color::WHITE),
+        (Terrain::Bridge, "textures/terrain/bridge.png", 0.78, Color::WHITE),
+        (Terrain::Urban, "textures/terrain/urban.png", 0.90, Color::WHITE),
+    ];
+    let mut mats = HashMap::new();
+    for (t, path, rough, tint) in entries {
+        let tex = tiling_terrain_texture(&asset_server, path);
+        let mat = materials.add(StandardMaterial {
+            base_color: tint,
+            base_color_texture: Some(tex),
+            uv_transform: Affine2::from_scale(Vec2::splat(TERRAIN_TILE_REPEAT)),
+            perceptual_roughness: rough,
+            metallic: 0.0,
+            reflectance: 0.12,
+            ..default()
+        });
+        mats.insert(t as u8, mat);
+    }
+    commands.insert_resource(TerrainMaterials { mats });
+}
+
+fn build_terrain_mesh_for(world: &SimWorld, only: Option<Terrain>) -> Option<Mesh> {
     let mut pos = Vec::new();
     let mut col = Vec::new();
     let mut idx = Vec::new();
@@ -304,6 +333,9 @@ fn build_terrain_mesh(world: &SimWorld) -> Mesh {
     for z in 0..MAP_H as i32 {
         for x in 0..MAP_W as i32 {
             let t = world.grid.get_terrain(x, z);
+            if let Some(only) = only {
+                if t != only { continue; }
+            }
             let y = cell_ground_height(world, x, z);
             // Blend edge heights slightly with neighbors for less blocky cliffs.
             let xf = x as f32;
@@ -340,13 +372,29 @@ fn build_terrain_mesh(world: &SimWorld) -> Mesh {
 
         }
     }
+    if idx.is_empty() { return None; }
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
     mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, pos);
     mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, col);
     mesh.insert_indices(Indices::U32(idx));
     mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
     mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-    mesh
+    Some(mesh)
+}
+
+fn build_terrain_mesh(world: &SimWorld) -> Mesh {
+    build_terrain_mesh_for(world, None)
+        .unwrap_or_else(|| Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()))
+}
+
+fn build_terrain_meshes(world: &SimWorld) -> Vec<(Terrain, Mesh)> {
+    const ALL: [Terrain; 8] = [
+        Terrain::Plain, Terrain::Grass, Terrain::Road, Terrain::Rough,
+        Terrain::Water, Terrain::Ridge, Terrain::Bridge, Terrain::Urban,
+    ];
+    ALL.into_iter()
+        .filter_map(|t| build_terrain_mesh_for(world, Some(t)).map(|m| (t, m)))
+        .collect()
 }
 
 fn corner_height(world: &SimWorld, cx: i32, cz: i32) -> f32 {
@@ -520,7 +568,8 @@ fn setup_match_scene(
     mut rig: ResMut<CameraRig>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut images: ResMut<Assets<Image>>,
+    asset_server: Res<AssetServer>,
+    terrain_mats: Res<TerrainMaterials>,
 ) {
     set_viewer_team(sim.local_team);
     let world = &sim.world;
@@ -562,22 +611,15 @@ fn setup_match_scene(
         MatchSceneObject,
     ));
 
-    // Static terrain mesh + water plane + bridges + decor
-    let terrain_mesh = meshes.add(build_terrain_mesh(world));
-    let terrain_detail = images.add(terrain_detail_image(world));
-    let terrain_mat = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        base_color_texture: Some(terrain_detail),
-        // A matte, non-metallic ground response keeps vertex-painted terrain natural
-        // while allowing the directional key light to describe slopes and craters.
-        perceptual_roughness: 0.92,
-        metallic: 0.0,
-        reflectance: 0.12,
-        ..default()
+    // Static terrain: one submesh + material per terrain type (nearest-cell lookup).
+    let terrain_root = commands.spawn((TerrainRoot, MatchSceneObject, Transform::default())).id();
+    let terrain_fallback = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.34, 0.40, 0.30), perceptual_roughness: 0.95, metallic: 0.0, reflectance: 0.12, ..default()
     });
-    let terrain_root = commands.spawn((
-        TerrainRoot, MatchSceneObject, Mesh3d(terrain_mesh), MeshMaterial3d(terrain_mat), Transform::default(),
-    )).id();
+    for (t, mesh) in build_terrain_meshes(world) {
+        let mat = terrain_mats.get(t).unwrap_or_else(|| terrain_fallback.clone());
+        commands.spawn((MatchSceneObject, Mesh3d(meshes.add(mesh)), MeshMaterial3d(mat), Transform::default()));
+    }
 
     // Perimeter dark apron outside the map so edges look finished.
     let apron_mat = materials.add(StandardMaterial { base_color: Color::srgb(0.10, 0.13, 0.16), perceptual_roughness: 0.95, ..default() });
@@ -754,6 +796,8 @@ fn setup_match_scene(
     };
     let water_mat = materials.add(StandardMaterial {
         base_color: water_tint,
+        base_color_texture: Some(tiling_terrain_texture(&asset_server, "textures/terrain/water.png")),
+        uv_transform: Affine2::from_scale(Vec2::splat(TERRAIN_TILE_REPEAT)),
         alpha_mode: AlphaMode::Blend,
         perceptual_roughness: 0.12,
         metallic: 0.35,
@@ -818,18 +862,38 @@ fn setup_match_scene(
     if !water_pos.is_empty() {
         let surface = |positions: Vec<[f32; 3]>, colors: Vec<[f32; 4]>, indices: Vec<u32>| {
             let normals = vec![[0.0, 1.0, 0.0]; positions.len()];
+            let uvs: Vec<[f32; 2]> = positions.iter().map(|p| [p[0] / MAP_W as f32, p[2] / MAP_H as f32]).collect();
             let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
             mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
             mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
             mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
             mesh.insert_indices(Indices::U32(indices));
             mesh
         };
-        commands.spawn((Mesh3d(meshes.add(surface(water_pos, water_col, water_idx))), MeshMaterial3d(water_mat), Transform::default(), MatchSceneObject));
+        commands.spawn((Mesh3d(meshes.add(surface(water_pos, water_col, water_idx))), MeshMaterial3d(water_mat), Transform::default(), WaterSurface, MatchSceneObject));
         if !shore_pos.is_empty() {
             let shore_mat = materials.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 0.7, ..default() });
             commands.spawn((Mesh3d(meshes.add(surface(shore_pos, shore_col, shore_idx))), MeshMaterial3d(shore_mat), Transform::default(), MatchSceneObject));
         }
+    }
+
+    // Faction-tinted ground overlay around each spawn area (radius 5 cells, alpha 0.15).
+    for (i, &(sx, sz)) in world.spawn_positions.iter().enumerate() {
+        let faction = world.players.get(i).map(|p| p.faction).unwrap_or(Faction::IronPact);
+        let tint = match faction {
+            Faction::IronPact => Color::srgba(0.36, 0.66, 0.95, 0.15),
+            Faction::AutoSwarm => Color::srgba(1.0, 0.72, 0.28, 0.15),
+            Faction::ProxyForce => Color::srgba(0.91, 0.77, 0.28, 0.15),
+        };
+        let mat = materials.add(StandardMaterial { base_color: tint, alpha_mode: AlphaMode::Blend, unlit: true, ..default() });
+        commands.spawn((
+            Mesh3d(meshes.add(Circle::new(5.0))),
+            MeshMaterial3d(mat),
+            Transform::from_xyz(sx as f32 + 0.5, 0.035, sz as f32 + 0.5)
+                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+            MatchSceneObject,
+        ));
     }
 
     // Fog overlay meshes (transparent unlit quads above ground level).
@@ -869,6 +933,23 @@ fn animate_water_glints(time: Res<Time>, mut glints: Query<(&WaterGlint, &mut Tr
         let phase = t * 1.6 + glint.phase;
         transform.translation = glint.origin + Vec3::new(phase.sin() * 0.12, 0.0, 0.0);
         transform.scale = Vec3::new(0.55 + 0.40 * phase.sin(), 1.0, 0.75 + 0.20 * (phase * 0.7).cos());
+    }
+}
+
+fn scroll_water_uv(
+    time: Res<Time>,
+    water: Query<&MeshMaterial3d<StandardMaterial>, With<WaterSurface>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let t = time.elapsed_secs();
+    for handle in &water {
+        if let Some(mat) = materials.get_mut(&handle.0) {
+            mat.uv_transform = Affine2::from_scale_angle_translation(
+                Vec2::splat(TERRAIN_TILE_REPEAT),
+                0.0,
+                Vec2::new(t * 0.035, t * 0.018),
+            );
+        }
     }
 }
 

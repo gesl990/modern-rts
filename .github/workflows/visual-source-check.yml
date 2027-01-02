@@ -21,6 +21,10 @@ jobs:
             libx11-xcb-dev libxrandr-dev libxcursor-dev libxi-dev pkg-config
       - name: Check Rust library
         run: cargo check --locked --lib
+      - name: Check third-party asset licenses
+        run: python3 tools/check_licenses.py
+      - name: Check terrain textures match generator
+        run: python3 tools/generate_terrain_textures.py --check
       - name: Run local multi-seat regression tests
         if: github.ref == 'refs/heads/feature/local-multi-ai'
         run: cargo test --locked --lib local_

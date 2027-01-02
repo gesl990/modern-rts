@@ -2,7 +2,7 @@
 
 基于 **Rust + Bevy 0.20** 从零构建的 **3D 低多边形、原创现代及近未来战术战略对战游戏（RTS）**。
 
-> **版权红线声明**：底层架构仅参考开源 RTS 项目 `huangkaoya/ts-redalert2` 的工程思想（双层地图网格管理、三态战争迷雾、A* 寻路、框选与数字编队、确定性帧同步联机）；**严禁且未复用其任何代码、原版《红色警戒》资源解析逻辑、美术风格、音乐音效或世界观设定**。所有图标、3D 几何模型、音效与 BGM 均由本仓库脚本 **100% 程序化原创生成**；两大阵营名称与世界观均为架空原创。
+> **版权红线声明**：底层架构仅参考开源 RTS 项目 `huangkaoya/ts-redalert2` 的工程思想（双层地图网格管理、三态战争迷雾、A* 寻路、框选与数字编队、确定性帧同步联机）；**严禁且未复用其任何代码、原版《红色警戒》资源解析逻辑、美术风格、音乐音效或世界观设定**。所有图标、3D 几何模型、音效与 BGM 均由本仓库脚本 **100% 程序化原创生成**；三大阵营名称与世界观均为架空原创。
 
 ---
 
@@ -18,26 +18,46 @@
 
 ---
 
-## 两大原创阵营与不对称战争体系
+## 三大原创阵营与不对称战争体系
 
-游戏内拥有两套完全独立的经济链、18 种建筑与 20 种作战单位（含机动基地车 MCV 展开机制），界面内嵌 Noto Sans SC 中文字体，无任何乱码。
+游戏内拥有三套相互独立的经济与生产体系、31 种建筑与 31 种作战单位（含机动基地车 / 指挥皮卡展开机制），界面内嵌 Noto Sans SC 中文字体，无任何乱码。
 
-### 1. 重装合成旅（Heavy Combined-Arms Brigade）
+### 1. IronPact 重甲联合阵线（IronPact）
 偏 **能源驱动、重型装甲、超视距精确火力、分层反导**。
-- **主力单位**：机动基地车、履带侦察车、步兵战车、主战坦克（带 APS 主动防御电荷）、155mm 自行榴弹炮、远程箱式火箭炮、激光防空车、近防炮车、巡飞弹发射车、全频谱电子战车。
-- **特色建筑**：合成旅指挥部、能源电站、超算中心、装甲总装厂、远程火力阵地、相控阵雷达站、激光防空阵地、近防炮阵地、电子战站。
+- **主力单位**：机动指挥车、侦察无人机、步兵战车、主战坦克（带 APS 主动防御电荷）、自行榴弹炮、远程火箭炮、激光防空车、近防炮车、巡飞弹发射车、电子战装甲车。
+- **特色建筑**：合成旅指挥所、综合能源站、超算数据站、重装甲装配厂、远程火力阵地、相控阵雷达站、激光防空阵地、近防炮阵地、电子战站。
 
-### 2. 无人化分布式集群（Unmanned Distributed Swarm）
+### 2. AutoSwarm 蜂群自主网络（AutoSwarm）
 偏 **算力驱动、巡飞弹与 FPV 饱和蜂群、空中平台与电磁致盲干扰**。
-- **主力单位**：无人母巢车、四旋翼侦察机、履带无人战车（UGV）、FPV 自杀突击无人机、巡飞弹发射车、察打一体轰炸机、无人近防车、地面电战无人机、无人火箭车、重型无人突击机甲。
-- **特色建筑**：母巢主脑、聚变能源堆、边缘算力舱、无人机总装巢、FPV 孵化巢、中继数据桅杆、激光节点塔、微型近防塔、宽频干扰节点。
+- **主力单位**：母巢核心车、侦察中继无人机、无人战斗车（UGV）、FPV 穿越机、巡飞弹蜂群车、察打一体无人机、弹幕防空车、电子战无人机、蜂群火箭车、重型无人机甲。
+- **特色建筑**：蜂群主巢、蜂群能源堆、边缘算力舱、无人战车总装巢、空中机群孵化巢、中继侦察塔、激光反蜂群巢、弹幕拦截塔、电磁压制节点。
 
-### 五大核心现代战争机制
+### 3. ProxyForce 代理人民兵联盟（ProxyForce）
+偏 **单一补给经济、廉价饱和、地道奇袭与非对称消耗**。
+- **资源体系**：只有「补给」一种资源（HUD 能源栏显示补给，算力栏显示「—」），所有单位与建筑只消耗补给；柴油发电站与武器缓存库提供补给产出。
+- **主力单位**：指挥皮卡（可展开为指挥暗堡）、武装皮卡、火箭皮卡、摩托侦察、自杀无人机、FPV 穿越机、RPG 步兵班、狙击手组、便携防空组、地道突袭队、简易导弹车。
+- **特色建筑**：指挥暗堡、柴油发电站、武器缓存库、自杀无人机工坊、改装皮卡厂、地道入口、狙击手掩体、路边炸弹阵、MANPADS 防空阵、简易雷达。
+- **非对称机制**：地道入口之间可花费补给建立地道网络（每队最多 3 条、单条最远 20 格），地道突袭队可在入口间瞬间转移；路边炸弹阵每 2 秒对 3 格内敌方地面单位造成最大生命值 10% 的不可拦截伤害。
+- **图标风格**：沙漠黄喷漆笔触（`px_*` 图标集），与两大正规阵营的战术线框图标形成鲜明对比。
+
+### 三阵营对比
+
+| 维度 | IronPact 重甲联合阵线 | AutoSwarm 蜂群自主网络 | ProxyForce 代理人民兵联盟 |
+|---|---|---|---|
+| 资源 | 能源 + 算力 | 能源 + 算力 | 单一补给（无算力） |
+| 兵种风格 | 高成本高质量重甲与远程火力 | 中成本高数量无人机蜂群 | 低成本高韧性改装民用装备 |
+| 核心战术 | 超视距火力 + 激光/近防/APS 分层反导 | 巡飞弹 / FPV 饱和俯冲 + 电磁压制 | 地道奇袭、路边炸弹、游击消耗 |
+| 专属单位 / 建筑 | 10 单位 / 9 专属建筑 | 10 单位 / 9 专属建筑 | 11 单位 / 10 建筑 |
+| 共享建筑 | 太阳能电站、核能电站、矿石加工厂（三阵营通用） | 同左 | 同左 |
+| 图标配色 | 钢蓝战术线框 | 琥珀橙战术线框 | 沙漠黄喷漆笔触 |
+
+### 六大核心现代战争机制
 1. **低空侦察与巡飞弹蜂群**：侦察机/无人机前出照亮迷雾；巡飞弹采用 `Approach → Loiter → Dive`（巡航飞行 → 战区盘旋搜索 → 锁定俯冲）状态机，可被拦截也可绕后饱和消耗防空弹药。
 2. **激光 / 近防炮 / 坦克 APS 分层拦截**：来袭火箭弹、巡飞弹等飞行实体在三维空间真实飞行。激光拦截**必中但消耗电力（拉闸限电或 EMP 期间停火）**；近防炮 CIWS **不依赖电网、按概率命中**；主战坦克 APS 拥有可回充拦截电荷，可被多波次饱和攻击击穿。
 3. **电子战致盲与 EMP 打击**：电子战单位/干扰塔在半径内切断敌方数据链并干扰雷达索敌；战略 EMP 脉冲造成区域设备瘫痪与短暂定身。
 4. **超视距（BVR）火力引导**：自行榴弹炮、远程火箭炮射程远超自身视野；当侦察无人机、侦察车或雷达站照亮目标时，自动建立 **BVR 数据链**提供精确坐标引导（射程/命中增益）；被电子干扰的单位无法接收数据链。
 5. **能源 + 算力双资源系统**：能源支撑重甲重工与激光反导，算力驱动无人机排产、电子战与数据链运算；电力负载超过发电容量会触发 **拉闸限电（Brownout）** 削弱雷达与激光系统。
+6. **ProxyForce 地道与路边炸弹**：地道网络支持突袭队跨图机动，路边炸弹阵提供被动区域封锁，以低成本非对称手段对抗重甲与蜂群。
 
 ---
 
@@ -76,10 +96,11 @@
 
 | 类别 | 脚本与实现 | 产出 |
 |---|---|---|
-| **战术 HUD 图标** | `tools/generate_tactical_icons.py`（Python 生成战术网格线框 SVG，经 `resvg_py` 栅格化） | 44 张矢量 `assets/icons/svg/*.svg` + 44 张 `128×128` PNG + 应用图标 `assets/brand/` |
-| **低多边形 3D 装备模型** | `tools/generate_models_glb.py`（纯几何拼装导出 GLB）与引擎内实时拼装 `src/view/models.rs`（`Box/Cyl/Cone/Sphere` 部件树） | 8 个独立 `.glb` 文件；引擎内 **20 单位 + 18 建筑专属 3D 拼装模型**，支持独立旋转炮塔、雷达与旋翼动画 |
+| **战术 HUD 图标** | `tools/generate_tactical_icons.py`（Python 生成战术网格线框 SVG 与 ProxyForce 喷漆风 `px_*` 图标，经 `resvg_py` 栅格化） | 65 张矢量 `assets/icons/svg/*.svg` + 65 张 `128×128` PNG（含三阵营徽章 `f_0`/`f_1`/`f_2`）+ 应用图标 `assets/brand/` |
+| **低多边形 3D 装备模型** | `tools/generate_models_glb.py`（纯几何拼装导出 GLB）与引擎内实时拼装 `src/view/models.rs`（`Box/Cyl/Cone/Sphere` 部件树） | 8 个独立 `.glb` 文件；引擎内 **31 单位 + 31 建筑专属 3D 拼装模型**，支持独立旋转炮塔、雷达与旋翼动画 |
 | **DSP 音效与配乐** | `tools/generate_audio_dsp.py`（正弦/锯齿/噪声叠加、FM 调制、指数包络、卷积延迟混响等纯 DSP 合成） | 19 个原创 `.wav`：火炮、榴弹爆炸、导弹发射、巡飞弹投放、激光、近防炮点射、无人机嗡鸣、电子干扰、EMP、雷达波、警报、建造完成、胜利/失败、循环科技 BGM |
-| **中文字体** | 内嵌 Noto Sans SC 子集（Regular / Bold） | `assets/fonts/ui_regular.otf`、`ui_bold.otf`（SIL Open Font License 1.1，全文见 `assets/fonts/OFL.txt`） |
+| **程序化地形材质** | `tools/generate_terrain_textures.py`（纯 Python 标准库可平铺噪声 + 调色板，支持 `--check` 校验） | 7 张 `256×256` PNG：草地 / 泥土 / 道路 / 桥梁 / 水面 / 山脊 / 城市废墟；按地形类型分配 `StandardMaterial`（每 2 格平铺），水面 UV 缓慢流动，出生区叠加 15% 阵营色 tint |
+| **中文字体** | 内嵌 Noto Sans SC 子集（Regular / Bold） | `assets/fonts/ui_regular.otf`、`ui_bold.otf`（SIL Open Font License 1.1，全文见 `assets/fonts/OFL.txt`；第三方资源记录见 `THIRD_PARTY_LICENSES.md`） |
 
 重生成脚本用法（建议使用独立 Python 虚拟环境，依赖 `numpy`、`Pillow`、`fontTools`、`resvg-py`）：
 
@@ -87,6 +108,8 @@
 python3 tools/generate_tactical_icons.py
 python3 tools/generate_audio_dsp.py
 python3 tools/generate_models_glb.py
+python3 tools/generate_terrain_textures.py   # 仅需标准库
+python3 tools/check_licenses.py              # 校验第三方资源清单
 ```
 
 ---
@@ -160,7 +183,7 @@ SKIP_BUILD=1 BIN_PATH=target/release/modern_rts OUT_ZIP=/path/to/out.zip bash to
 
 ## CI 构建与发布工作流
 
-- `.github/workflows/visual-source-check.yml` 在每次推送时执行 `cargo check --locked --lib`，并按分支运行各功能的回归测试（main 分支包含集结点权限与双击选同类测试）。
+- `.github/workflows/visual-source-check.yml` 在每次推送时执行 `cargo check --locked --lib`、`python3 tools/check_licenses.py` 与 `python3 tools/generate_terrain_textures.py --check`，并按分支运行各功能的回归测试（main 分支包含集结点权限、双击选同类、ProxyForce 补给经济、地道网络与路边炸弹测试）。
 - `.github/workflows/build-all-platforms.yml` 在推送 `v*` 标签或手动触发时执行，包含 5 个任务（平台构建已改为按需触发，不再随每次推送全量打包）：
 1. `test`：Linux 下跑全部确定性模拟与 UDP 帧同步单元测试。
 2. `desktop`：Windows x64、macOS arm64、macOS x86_64、Linux x64 四个真 release 目标，macOS 直接打成标准 `.app` zip。
@@ -182,9 +205,10 @@ python3 tools/gen_ios_xcodeproj.py   # 生成 ios/IronFrontier.xcodeproj（仓�
 ## 代码结构索引
 
 - `AGENTS.md`：工程规范、版权红线与 M1–M5 模块拆解。
+- `THIRD_PARTY_LICENSES.md`：第三方资源许可证清单（当前仅 Noto Sans SC 字体，其余资源 100% 程序化原创）。
 - `docs/`：各功能模块的设计与验收说明（席位、联盟、模型指挥官、对局控制、地图地理、视觉基础等）。
 - `src/core/`：双层网格 `grid.rs`、A* 寻路 `pathfind.rs`、三态迷雾 `fog.rs`。
-- `src/rules/`：双阵营单位与建筑数值表 `defs.rs`、指令定义 `orders.rs`。
+- `src/rules/`：三阵营单位与建筑数值表 `defs.rs`、指令定义 `orders.rs`。
 - `src/sim/`：确定性世界 `mod.rs`、五大机制战斗结算 `combat.rs`、AI 指挥官 `ai.rs`、席位配置 `seats.rs`、单元测试 `tests.rs`。
 - `src/net/`：UDP 房间发现、星型中继、冗余重传与哈希校验帧同步。
 - `src/commanders.rs` / `src/saves.rs`：外部模型指挥官（端点、密钥、预算与回退）与快速存档。
@@ -193,4 +217,4 @@ python3 tools/gen_ios_xcodeproj.py   # 生成 ios/IronFrontier.xcodeproj（仓�
 
 ## English Summary
 
-*Iron Frontier: Steel & Algorithm* is an original 3D low-poly near-future RTS written in Rust with Bevy 0.20. Inspired only by the architectural concepts (layered tile grids, 3-state fog of war, A* pathfinding, control groups, deterministic lockstep frames) of open-source RTS projects—with zero code, asset parsers, artwork, sound, or lore from Red Alert—it features two asymmetric original factions (**Heavy Combined-Arms Brigade** vs **Unmanned Distributed Swarm**), **Energy + Compute** dual resources, loitering munitions & drone swarms, laser/CIWS/APS layered missile defense, EW jamming and EMP, BVR data-link fire guidance, **2–6 seat skirmish with alliances and per-seat external model commanders** (OpenAI-compatible endpoints such as DeepSeek/Qwen; keys stay in memory, calls rate-limited with local-AI fallback), match pause/speed/quick-save with battle notices, production rally points, AI skirmish, and **UDP LAN deterministic lockstep multiplayer** (UDP port 47830) with lobby AI seats and synced alliance config. All tactical HUD SVG icons, low-poly 3D equipment models, and DSP-synthesized sound effects/BGM are 100% procedurally generated by scripts in `tools/`. Desktop targets (Windows, macOS `.app`, Linux) plus real Android Gradle `NativeActivity` APK builds and unsigned iOS `.app` (requires re-signing with your own Apple developer certificate) are configured in CI.
+*Iron Frontier: Steel & Algorithm* is an original 3D low-poly near-future RTS written in Rust with Bevy 0.20. Inspired only by the architectural concepts (layered tile grids, 3-state fog of war, A* pathfinding, control groups, deterministic lockstep frames) of open-source RTS projects—with zero code, asset parsers, artwork, sound, or lore from Red Alert—it features three asymmetric original factions (**IronPact** heavy combined arms, **AutoSwarm** drone swarm network, and **ProxyForce** proxy militia with a single Supply economy, tunnel network and roadside IED fields), **Energy + Compute** dual resources (Supply-only for ProxyForce), loitering munitions & drone swarms, laser/CIWS/APS layered missile defense, EW jamming and EMP, BVR data-link fire guidance, **2–6 seat skirmish with alliances and per-seat external model commanders** (OpenAI-compatible endpoints such as DeepSeek/Qwen; keys stay in memory, calls rate-limited with local-AI fallback), match pause/speed/quick-save with battle notices, production rally points, AI skirmish, and **UDP LAN deterministic lockstep multiplayer** (UDP port 47830) with lobby AI seats and synced alliance config. All tactical HUD SVG icons, low-poly 3D equipment models, and DSP-synthesized sound effects/BGM are 100% procedurally generated by scripts in `tools/`. Desktop targets (Windows, macOS `.app`, Linux) plus real Android Gradle `NativeActivity` APK builds and unsigned iOS `.app` (requires re-signing with your own Apple developer certificate) are configured in CI.
