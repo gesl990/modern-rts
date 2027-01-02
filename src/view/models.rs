@@ -8,20 +8,20 @@ use bevy::prelude::*;
 use bevy::color::LinearRgba;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::PrimitiveTopology;
-use bevy::scene::{Scene, SceneRoot};
+use bevy::gltf::GltfAssetLabel;
 
 use crate::rules::defs::{BuildingKind, Faction, UnitKind};
 
 #[derive(Resource, Default, Clone)]
 pub struct GltfModelRegistry {
-    scenes: HashMap<String, Handle<Scene>>,
+    scenes: HashMap<String, Handle<WorldAsset>>,
 }
 
 impl GltfModelRegistry {
-    pub fn unit(&self, kind: UnitKind) -> Option<Handle<Scene>> {
+    pub fn unit(&self, kind: UnitKind) -> Option<Handle<WorldAsset>> {
         self.scenes.get(&format!("unit:{}", kind.def().icon)).cloned()
     }
-    pub fn building(&self, kind: BuildingKind) -> Option<Handle<Scene>> {
+    pub fn building(&self, kind: BuildingKind) -> Option<Handle<WorldAsset>> {
         self.scenes.get(&format!("bld:{}", kind.def().icon)).cloned()
     }
     pub fn len(&self) -> usize { self.scenes.len() }
@@ -47,7 +47,7 @@ fn collect_gltf_scenes(
     sub: &str,
     prefix: &str,
     asset_server: &AssetServer,
-    out: &mut HashMap<String, Handle<Scene>>,
+    out: &mut HashMap<String, Handle<WorldAsset>>,
 ) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {

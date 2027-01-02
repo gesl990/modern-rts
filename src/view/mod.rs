@@ -13,7 +13,6 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::mesh::Indices;
 use bevy::math::Affine2;
-use bevy::scene::SceneRoot;
 use bevy::color::LinearRgba;
 
 use crate::core::fog::{EXPLORED, UNSEEN, VISIBLE};
@@ -291,7 +290,7 @@ fn tiling_terrain_texture(asset_server: &AssetServer, path: &str) -> Handle<Imag
             desc.set_address_mode(ImageAddressMode::Repeat);
             s.sampler = ImageSampler::Descriptor(desc);
         })
-        .load(path)
+        .load(path.to_string())
 }
 
 /// One StandardMaterial per terrain type, textured with the procedural detail
@@ -995,7 +994,7 @@ fn spawn_missing_views(
         if !vmap.units.contains_key(&u.id) {
             let pos = Vec3::new(u.x as f32 / SUB as f32, model_base_y(world, u.x, u.z, true), u.z as f32 / SUB as f32);
             let root = if let Some(scene) = gltf.unit(u.kind) {
-                commands.spawn((SceneRoot(scene), Transform::from_translation(pos))).id()
+                commands.spawn((WorldAssetRoot(scene), Transform::from_translation(pos))).id()
             } else {
                 cache.build_unit(commands, meshes, materials, u.kind, u.team, pos)
             };
@@ -1013,7 +1012,7 @@ fn spawn_missing_views(
         if !vmap.buildings.contains_key(&b.id) {
             let pos = building_world_pos(world, b);
             let root = if let Some(scene) = gltf.building(b.kind) {
-                commands.spawn((SceneRoot(scene), Transform::from_translation(pos))).id()
+                commands.spawn((WorldAssetRoot(scene), Transform::from_translation(pos))).id()
             } else {
                 cache.build_building(commands, meshes, materials, b.kind, b.team, pos)
             };
