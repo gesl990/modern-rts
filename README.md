@@ -96,7 +96,7 @@
 
 | 类别 | 脚本与实现 | 产出 |
 |---|---|---|
-| **战术 HUD 图标** | `tools/generate_tactical_icons.py`（Python 生成战术网格线框 SVG 与 ProxyForce 喷漆风 `px_*` 图标，经 `resvg_py` 栅格化） | 65 张矢量 `assets/icons/svg/*.svg` + 65 张 `128×128` PNG（含三阵营徽章 `f_0`/`f_1`/`f_2`）+ 应用图标 `assets/brand/` |
+| **战术 HUD 图标** | `tools/generate_tactical_icons.py`（手绘矢量 SVG：多色调写实军事装备侧视/俯视插画——坦克、步战车、自行火炮、火箭炮卡车、无人机、武装皮卡、步兵武器与基地设施，经 `resvg_py` 栅格化） | 68 张矢量 `assets/icons/svg/*.svg` + 68 张 `128×128` PNG（三阵营 31 单位 + 31 建筑 + 支援技能 + 徽章 `f_0`/`f_1`/`f_2`）+ 应用图标 `assets/brand/` |
 | **低多边形 3D 装备模型** | `tools/generate_models_glb.py`（纯几何拼装导出 GLB）与引擎内实时拼装 `src/view/models.rs`（`Box/Cyl/Cone/Sphere` 部件树） | 8 个独立 `.glb` 文件；引擎内 **31 单位 + 31 建筑专属 3D 拼装模型**，支持独立旋转炮塔、雷达与旋翼动画 |
 | **DSP 音效与配乐** | `tools/generate_audio_dsp.py`（正弦/锯齿/噪声叠加、FM 调制、指数包络、卷积延迟混响等纯 DSP 合成） | 19 个原创 `.wav`：火炮、榴弹爆炸、导弹发射、巡飞弹投放、激光、近防炮点射、无人机嗡鸣、电子干扰、EMP、雷达波、警报、建造完成、胜利/失败、循环科技 BGM |
 | **程序化地形材质** | `tools/generate_terrain_textures.py`（纯 Python 标准库可平铺噪声 + 调色板，支持 `--check` 校验） | 7 张 `256×256` PNG：草地 / 泥土 / 道路 / 桥梁 / 水面 / 山脊 / 城市废墟；按地形类型分配 `StandardMaterial`（每 2 格平铺），水面 UV 缓慢流动，出生区叠加 15% 阵营色 tint |

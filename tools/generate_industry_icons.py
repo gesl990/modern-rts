@@ -5,7 +5,7 @@ import pathlib
 import struct
 import zlib
 
-ROOT = pathlib.Path(__file__).resolve().parents[1] / "assets" / "icons"
+ROOT = pathlib.Path(__file__).resolve().parents[1] / "assets" / "ui" / "icons"
 INK = "#172b32"
 EDGE = "#8eb5ad"
 LIGHT = "#c5d9c7"
