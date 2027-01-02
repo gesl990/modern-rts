@@ -79,7 +79,9 @@ fn load_fonts_and_icons(mut commands: Commands, asset_server: Res<AssetServer>) 
         "b_solar", "b_nuclear", "b_ore",
         "b_hq_b", "b_power_b", "b_comp_b", "b_armor_b", "b_arty_b", "b_radar_b", "b_laser_b", "b_ciws_b", "b_ew_b",
         "b_hive_s", "b_fusion_s", "b_edge_s", "b_uavfac_s", "b_airfac_s", "b_relay_s", "b_laser_s", "b_ciws_s", "b_jam_s",
-        "p_emp", "p_recon", "f_0", "f_1", "logo", "app_icon",
+        "px_mcv", "px_gun", "px_rocket", "px_moto", "px_suicide", "px_fpv", "px_rpg", "px_sniper", "px_manpads", "px_tunnel", "px_scud",
+        "px_cave", "px_gen", "px_cache", "px_dshop", "px_garage", "px_snest", "px_ied", "px_manpad", "px_scan",
+        "p_emp", "p_recon", "f_0", "f_1", "f_2", "logo", "app_icon",
     ];
     for k in keys {
         let h: Handle<Image> = asset_server.load(format!("icons/{k}.png"));

@@ -459,8 +459,12 @@ fn page_home(p: &mut ChildSpawnerCommands, icons: &IconBank, ms: &MenuState) {
     p.spawn(Node { height: px(6.0), ..default() });
     p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(12.0), ..default() }).with_children(|row| {
         for f in [Faction::IronPact, Faction::AutoSwarm, Faction::ProxyForce] {
-            let badge = if f == Faction::IronPact { "f_0" } else { "f_1" };
-            let accent = if f == Faction::IronPact { Color::srgb(0.36, 0.66, 0.95) } else { AMBER };
+            let badge = match f { Faction::IronPact => "f_0", Faction::AutoSwarm => "f_1", Faction::ProxyForce => "f_2" };
+            let accent = match f {
+                Faction::IronPact => Color::srgb(0.36, 0.66, 0.95),
+                Faction::AutoSwarm => AMBER,
+                Faction::ProxyForce => Color::srgb(0.91, 0.77, 0.28),
+            };
             row.spawn(Node {
                 width: px(248.0), flex_direction: FlexDirection::Column, padding: UiRect::all(px(12.0)),
                 border: UiRect::all(px(1.0)), row_gap: px(6.0), ..default()
@@ -483,7 +487,7 @@ fn page_single(p: &mut ChildSpawnerCommands, ms: &MenuState, icons: &IconBank) {
     p.spawn(Node { flex_direction: FlexDirection::Row, column_gap: px(10.0), ..default() }).with_children(|row| {
         for f in [Faction::IronPact, Faction::AutoSwarm, Faction::ProxyForce] {
             let active = ms.faction == f;
-            let badge = if f == Faction::IronPact { "f_0" } else { "f_1" };
+            let badge = match f { Faction::IronPact => "f_0", Faction::AutoSwarm => "f_1", Faction::ProxyForce => "f_2" };
             row.spawn(btn_base(UiAction::PickFaction(f), 248.0, 76.0, active)).with_children(|c| {
                 c.spawn(Node { flex_direction: FlexDirection::Row, align_items: AlignItems::Center, column_gap: px(8.0), ..default() }).with_children(|r| {
                     r.spawn((ImageNode::new(icons.get(badge)), Node { width: px(32.0), height: px(32.0), ..default() }));
@@ -1106,8 +1110,13 @@ fn update_hud_texts(
 ) {
     let p = &sim.world.players[sim.local_team as usize];
     let mut texts: Vec<(HudSlot, String, Color)> = Vec::new();
-    texts.push((HudSlot::Energy, format!("能源 {} (+{:.1}/秒)", p.energy, p.income_e_milli as f32 / 1000.0), TEXT_MAIN));
-    texts.push((HudSlot::Compute, format!("算力 {} (+{:.1}/秒)", p.compute, p.income_c_milli as f32 / 1000.0), TEXT_MAIN));
+    if p.faction == Faction::ProxyForce {
+        texts.push((HudSlot::Energy, format!("补给 {} (+{:.1}/秒)", p.energy, p.income_e_milli as f32 / 1000.0), TEXT_MAIN));
+        texts.push((HudSlot::Compute, "算力 —".into(), TEXT_MAIN));
+    } else {
+        texts.push((HudSlot::Energy, format!("能源 {} (+{:.1}/秒)", p.energy, p.income_e_milli as f32 / 1000.0), TEXT_MAIN));
+        texts.push((HudSlot::Compute, format!("算力 {} (+{:.1}/秒)", p.compute, p.income_c_milli as f32 / 1000.0), TEXT_MAIN));
+    }
     texts.push((HudSlot::Power, if p.brownout {
         format!("电力超载 {} / {} 拉闸限电中", p.power_load, p.power_gen)
     } else {
@@ -1653,7 +1662,7 @@ fn on_ui_action(
                 let reason = if !d.producers.iter().any(|&k| s.world.has_completed_building(s.local_team, k)) {
                     Some("需要已完成的生产建筑")
                 } else if p.energy < d.cost_e as i64 || p.compute < d.cost_c as i64 {
-                    Some("能源或算力不足")
+                    Some(if p.faction == Faction::ProxyForce { "补给不足" } else { "能源或算力不足" })
                 } else { None };
                 if let Some(reason) = reason {
                     let now = context.time.elapsed_secs_f64();

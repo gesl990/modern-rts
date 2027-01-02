@@ -200,6 +200,251 @@ def bld_body(kind: str, col: str) -> str:
     return "".join(s)
 
 
+# ---- ProxyForce desert-yellow spray-paint icon recipes ----
+SAND = "#e8c547"
+SAND_HI = "#fff4c2"
+SAND_DK = "#6b4f12"
+SAND_INK = "#2b2210"
+
+
+def _seed(tag: str) -> int:
+    h = 2166136261
+    for ch in tag:
+        h = ((h ^ ord(ch)) * 16777619) & 0xFFFFFFFF
+    return h or 1
+
+
+class _Jitter:
+    def __init__(self, tag: str):
+        self.s = _seed(tag)
+
+    def nxt(self, amp: float) -> float:
+        self.s = (1103515245 * self.s + 12345) & 0x7FFFFFFF
+        return ((self.s / 0x7FFFFFFF) * 2.0 - 1.0) * amp
+
+    def pt(self, x: float, y: float, amp: float = 2.0) -> tuple[float, float]:
+        return (round(x + self.nxt(amp), 1), round(y + self.nxt(amp), 1))
+
+
+def rpoly(tag: str, pts, fill: str, stroke: str, sw: float = 3.5, amp: float = 2.0, overspray: bool = True) -> str:
+    j = _Jitter(tag)
+    p1 = [j.pt(x, y, amp) for x, y in pts]
+    s = poly(p1, fill, stroke, sw)
+    if overspray:
+        p2 = [j.pt(x, y, amp * 1.9) for x, y in pts]
+        s += f'<polygon points="{" ".join(f"{x},{y}" for x, y in p2)}" fill="none" stroke="{stroke}" stroke-width="{sw * 0.55:.1f}" stroke-opacity="0.35"/>'
+    return s
+
+
+def rline(tag: str, x1, y1, x2, y2, col: str, sw: float = 4.0, amp: float = 1.6) -> str:
+    j = _Jitter(tag)
+    a = j.pt(x1, y1, amp)
+    b = j.pt(x2, y2, amp)
+    s = line(a[0], a[1], b[0], b[1], col, sw)
+    c = j.pt(x1, y1, amp * 2.2)
+    d = j.pt(x2, y2, amp * 2.2)
+    s += f'<line x1="{c[0]}" y1="{c[1]}" x2="{d[0]}" y2="{d[1]}" stroke="{col}" stroke-width="{max(1.0, sw * 0.5):.1f}" stroke-opacity="0.3"/>'
+    return s
+
+
+def rcirc(tag: str, cx, cy, r, fill: str, stroke: str, sw: float = 3.0) -> str:
+    j = _Jitter(tag)
+    dx, dy = j.nxt(1.6), j.nxt(1.6)
+    s = circ(round(cx + dx, 1), round(cy + dy, 1), round(r + j.nxt(1.0), 1), fill, stroke, sw)
+    s += f'<circle cx="{round(cx - dx, 1)}" cy="{round(cy - dy, 1)}" r="{round(r + 1.5, 1)}" fill="none" stroke="{stroke}" stroke-width="{sw * 0.5:.1f}" stroke-opacity="0.3"/>'
+    return s
+
+
+def spray_unit_body(kind: str) -> str:
+    col, hi, dk, dk2 = SAND, SAND_HI, SAND_INK, SAND_DK
+    s: list[str] = []
+    if kind == "px_mcv":  # command technical with radio mast and flag
+        s += [rpoly("mcv-body", [(16, 64), (86, 62), (110, 72), (110, 88), (16, 88)], dk, col, 4),
+              rpoly("mcv-cab", [(24, 46), (50, 46), (52, 64), (22, 64)], col, hi, 2),
+              rpoly("mcv-radio", [(56, 40), (94, 40), (96, 62), (56, 62)], dk2, col, 2.5),
+              rline("mcv-mast", 80, 40, 80, 14, col, 3.5),
+              rcirc("mcv-tip", 80, 14, 5, SAND_HI, col, 2),
+              rpoly("mcv-flag", [(86, 16), (104, 22), (86, 30)], col, hi, 1.5),
+              rcirc("mcv-w1", 32, 90, 9, "#0c0a06", col, 3),
+              rcirc("mcv-w2", 58, 90, 9, "#0c0a06", col, 3),
+              rcirc("mcv-w3", 94, 90, 9, "#0c0a06", col, 3)]
+    elif kind == "px_gun":  # armed technical with pintle MG
+        s += [rpoly("gun-body", [(18, 64), (78, 60), (110, 70), (110, 86), (18, 86)], dk, col, 4),
+              rpoly("gun-cab", [(26, 44), (54, 44), (56, 64), (24, 64)], col, hi, 2),
+              rpoly("gun-mount", [(60, 50), (84, 48), (88, 58), (60, 60)], dk2, col, 2),
+              rline("gun-barrel", 84, 52, 118, 32, hi, 4),
+              rline("gun-shield", 78, 44, 78, 60, col, 4),
+              rcirc("gun-w1", 34, 88, 9, "#0c0a06", col, 3),
+              rcirc("gun-w2", 64, 88, 9, "#0c0a06", col, 3),
+              rcirc("gun-w3", 96, 88, 9, "#0c0a06", col, 3)]
+    elif kind == "px_rocket":  # rocket technical with angled pods
+        s += [rpoly("rk-body", [(18, 68), (84, 64), (110, 74), (110, 88), (18, 88)], dk, col, 4),
+              rpoly("rk-cab", [(26, 50), (52, 50), (54, 68), (24, 68)], col, hi, 2),
+              '<g transform="rotate(-22 72 44)">',
+              rpoly("rk-tube1", [(38, 30), (98, 30), (102, 40), (38, 40)], dk2, col, 2.5),
+              rpoly("rk-tube2", [(38, 44), (98, 44), (102, 54), (38, 54)], dk2, col, 2.5),
+              rcirc("rk-nose1", 104, 35, 4, hi, col, 1.5),
+              rcirc("rk-nose2", 104, 49, 4, hi, col, 1.5),
+              '</g>',
+              rcirc("rk-w1", 34, 90, 9, "#0c0a06", col, 3),
+              rcirc("rk-w2", 64, 90, 9, "#0c0a06", col, 3),
+              rcirc("rk-w3", 96, 90, 9, "#0c0a06", col, 3)]
+    elif kind == "px_moto":  # motorbike scout
+        s += [rcirc("mt-w1", 34, 84, 15, "none", col, 4),
+              rcirc("mt-w2", 94, 84, 15, "none", col, 4),
+              rline("mt-spoke1", 34, 70, 34, 98, col, 2.5),
+              rline("mt-spoke2", 94, 70, 94, 98, col, 2.5),
+              rline("mt-frame", 34, 84, 62, 60, hi, 4),
+              rline("mt-frame2", 62, 60, 94, 84, hi, 4),
+              rline("mt-bar", 62, 60, 86, 46, col, 4),
+              rpoly("mt-rider", [(58, 44), (78, 42), (82, 64), (64, 66)], dk2, col, 2.5),
+              rcirc("mt-head", 70, 30, 10, col, hi, 2)]
+    elif kind == "px_suicide":  # delta-wing one-way attack drone with warhead
+        s += [rpoly("sd-wing", [(14, 78), (64, 36), (114, 78), (64, 62)], dk2, col, 3.5),
+              rline("sd-spar", 64, 38, 64, 96, col, 3),
+              rpoly("sd-tail", [(54, 88), (74, 88), (78, 102), (50, 102)], dk, col, 2.5),
+              rcirc("sd-warhead", 64, 62, 11, col, hi, 2),
+              rline("sd-fuse", 64, 73, 64, 84, hi, 2.5)]
+    elif kind == "px_fpv":  # quad FPV team with antenna and goggles
+        for tag, dx, dy in (("a", 36, 42), ("b", 92, 42), ("c", 36, 86), ("d", 92, 86)):
+            s.append(rcirc(f"fpv-rot-{tag}", dx, dy, 17, "none", col, 3.5))
+            s.append(rline(f"fpv-prop-{tag}", dx - 12, dy, dx + 12, dy, hi, 2.5))
+        s += [rline("fpv-arm1", 38, 44, 90, 84, col, 5),
+              rline("fpv-arm2", 90, 44, 38, 84, col, 5),
+              rpoly("fpv-bat", [(52, 52), (76, 52), (76, 76), (52, 76)], dk2, hi, 2),
+              rline("fpv-ant", 76, 52, 96, 30, col, 2.5),
+              rcirc("fpv-tip", 96, 30, 4, SAND_HI, col, 1.5)]
+    elif kind == "px_rpg":  # RPG squad, launcher over shoulder
+        s += [rcirc("rpg-head", 38, 34, 10, col, hi, 2),
+              rpoly("rpg-torso", [(30, 46), (50, 44), (54, 76), (32, 80)], dk2, col, 3),
+              rline("rpg-leg1", 38, 78, 28, 104, col, 5),
+              rline("rpg-leg2", 46, 78, 56, 104, col, 5),
+              rpoly("rpg-tube", [(32, 56), (102, 28), (108, 38), (38, 66)], dk, col, 3),
+              rpoly("rpg-warhead", [(102, 28), (120, 22), (110, 42)], col, hi, 2),
+              rline("rpg-grip", 66, 46, 62, 62, hi, 3)]
+    elif kind == "px_sniper":  # prone sniper team with scoped rifle
+        s += [rpoly("sn-body", [(14, 78), (66, 66), (88, 70), (88, 84), (14, 88)], dk2, col, 3),
+              rcirc("sn-head", 34, 64, 9, col, hi, 2),
+              rline("sn-rifle", 40, 68, 114, 50, hi, 4),
+              rpoly("sn-scope", [(64, 54), (84, 48), (86, 54), (66, 60)], col, hi, 1.5),
+              rline("sn-bipod1", 100, 54, 94, 72, col, 2.5),
+              rline("sn-bipod2", 100, 54, 108, 72, col, 2.5),
+              rline("sn-cross", 108, 42, 120, 42, col, 2),
+              rline("sn-cross2", 114, 36, 114, 48, col, 2)]
+    elif kind == "px_manpads":  # MANPADS team, launcher angled up
+        s += [rcirc("mp-head", 36, 40, 9, col, hi, 2),
+              rpoly("mp-torso", [(28, 50), (48, 48), (52, 80), (30, 82)], dk2, col, 3),
+              rline("mp-leg1", 36, 80, 26, 104, col, 5),
+              rline("mp-leg2", 44, 80, 54, 104, col, 5),
+              rpoly("mp-tube", [(34, 48), (98, 18), (104, 28), (40, 60)], dk, col, 3),
+              rpoly("mp-missile", [(98, 18), (118, 8), (106, 32)], col, hi, 2)]
+    elif kind == "px_tunnel":  # tunnel entrance mound (shared by raiders and tunnel building)
+        s += [rpoly("tn-mound", [(10, 98), (22, 62), (44, 40), (84, 40), (106, 62), (118, 98)], dk2, col, 4),
+              rpoly("tn-arch", [(44, 98), (44, 72), (54, 58), (64, 52), (74, 58), (84, 72), (84, 98)], dk, col, 3),
+              rline("tn-rail1", 52, 98, 56, 66, hi, 2.5),
+              rline("tn-rail2", 76, 98, 72, 66, hi, 2.5),
+              rline("tn-rung1", 53, 88, 75, 88, col, 2),
+              rline("tn-rung2", 54, 78, 74, 78, col, 2),
+              rpoly("tn-bag1", [(14, 92), (38, 90), (40, 102), (14, 102)], dk, col, 2),
+              rpoly("tn-bag2", [(88, 90), (112, 92), (114, 102), (88, 102)], dk, col, 2),
+              rline("tn-flagpole", 64, 40, 64, 16, col, 3),
+              rpoly("tn-flag", [(66, 16), (88, 22), (66, 30)], col, hi, 1.5)]
+    elif kind == "px_scud":  # improvised ballistic missile truck
+        s += [rpoly("sc-body", [(14, 74), (84, 70), (110, 80), (110, 90), (14, 90)], dk, col, 4),
+              rpoly("sc-cab", [(22, 56), (48, 56), (50, 74), (20, 74)], col, hi, 2),
+              '<g transform="rotate(-30 68 44)">',
+              rpoly("sc-missile", [(26, 30), (100, 30), (106, 38), (100, 46), (26, 46)], dk2, col, 3),
+              rpoly("sc-nose", [(100, 30), (122, 38), (100, 46)], col, hi, 2),
+              rline("sc-band", 62, 30, 62, 46, hi, 2.5),
+              '</g>',
+              rcirc("sc-w1", 30, 92, 9, "#0c0a06", col, 3),
+              rcirc("sc-w2", 58, 92, 9, "#0c0a06", col, 3),
+              rcirc("sc-w3", 94, 92, 9, "#0c0a06", col, 3)]
+    return "".join(s)
+
+
+def spray_bld_body(kind: str) -> str:
+    col, hi, dk, dk2 = SAND, SAND_HI, SAND_INK, SAND_DK
+    s: list[str] = []
+    if kind == "px_cave":  # command bunker
+        s += [rpoly("cv-mound", [(8, 98), (20, 62), (44, 42), (84, 42), (108, 62), (120, 98)], dk2, col, 4),
+              rpoly("cv-arch", [(44, 98), (44, 74), (54, 60), (64, 54), (74, 60), (84, 74), (84, 98)], dk, col, 3),
+              rline("cv-mast", 64, 42, 64, 16, col, 3.5),
+              rcirc("cv-tip", 64, 16, 5, SAND_HI, col, 2),
+              rpoly("cv-bag1", [(12, 90), (38, 88), (40, 102), (12, 102)], dk, col, 2),
+              rpoly("cv-bag2", [(88, 88), (114, 90), (116, 102), (88, 102)], dk, col, 2),
+              rpoly("cv-star", [(64, 66), (68, 76), (78, 76), (70, 82), (73, 92), (64, 86), (55, 92), (58, 82), (50, 76), (60, 76)], col, hi, 1.5)]
+    elif kind == "px_gen":  # diesel generator with lightning bolt
+        s += [rpoly("gn-box", [(22, 54), (104, 54), (104, 94), (22, 94)], dk2, col, 4),
+              rline("gn-vent1", 32, 66, 62, 66, col, 3),
+              rline("gn-vent2", 32, 74, 62, 74, col, 3),
+              rline("gn-vent3", 32, 82, 62, 82, col, 3),
+              rline("gn-pipe", 94, 54, 94, 28, col, 5),
+              rline("gn-pipe2", 94, 28, 104, 22, hi, 3),
+              rpoly("gn-bolt", [(82, 32), (66, 62), (80, 60), (70, 88), (96, 54), (82, 56)], SAND_HI, col, 2)]
+    elif kind == "px_cache":  # weapon cache crates with rifle
+        s += [rpoly("ca-crate1", [(18, 64), (62, 64), (62, 96), (18, 96)], dk2, col, 3.5),
+              rline("ca-slat1", 18, 74, 62, 74, hi, 2),
+              rline("ca-slat2", 18, 86, 62, 86, hi, 2),
+              rpoly("ca-crate2", [(68, 72), (110, 72), (110, 96), (68, 96)], dk2, col, 3.5),
+              rline("ca-slat3", 68, 84, 110, 84, hi, 2),
+              rline("ca-rifle", 24, 56, 102, 46, hi, 4),
+              rpoly("ca-scope", [(52, 42), (72, 38), (74, 44), (54, 48)], col, hi, 1.5),
+              rcirc("ca-ammo1", 80, 64, 5, col, hi, 1.5),
+              rcirc("ca-ammo2", 94, 62, 5, col, hi, 1.5)]
+    elif kind == "px_dshop":  # suicide drone workshop shed
+        s += [rpoly("ds-roof", [(14, 58), (64, 34), (114, 58)], dk, col, 4),
+              rpoly("ds-wall", [(24, 58), (104, 58), (104, 96), (24, 96)], dk2, col, 3.5),
+              rpoly("ds-door", [(44, 72), (84, 72), (84, 96), (44, 96)], dk, col, 2.5),
+              rline("ds-arm1", 54, 40, 74, 52, col, 3),
+              rline("ds-arm2", 74, 40, 54, 52, col, 3),
+              rcirc("ds-rot1", 50, 36, 6, "none", col, 2),
+              rcirc("ds-rot2", 78, 36, 6, "none", col, 2)]
+    elif kind == "px_garage":  # pickup conversion garage
+        s += [rpoly("gr-roof", [(12, 52), (40, 30), (88, 30), (116, 52)], dk, col, 4),
+              rpoly("gr-wall", [(20, 52), (108, 52), (108, 96), (20, 96)], dk2, col, 3.5),
+              rpoly("gr-door", [(36, 64), (92, 64), (92, 96), (36, 96)], dk, col, 2.5),
+              rline("gr-roll1", 38, 72, 90, 72, col, 2.5),
+              rline("gr-roll2", 38, 82, 90, 82, col, 2.5),
+              rpoly("gr-truck", [(46, 84), (78, 84), (84, 92), (44, 92)], col, hi, 2),
+              rcirc("gr-wheel", 62, 92, 4, dk, hi, 1.5)]
+    elif kind == "px_snest":  # sniper nest sandbag wall with crosshair
+        s += [rpoly("sn-bag1", [(14, 76), (48, 72), (52, 96), (14, 98)], dk2, col, 3),
+              rpoly("sn-bag2", [(52, 70), (84, 72), (86, 96), (54, 96)], dk, col, 3),
+              rpoly("sn-bag3", [(86, 76), (114, 80), (114, 98), (88, 96)], dk2, col, 3),
+              rline("sn-rifle", 40, 62, 110, 34, hi, 4),
+              rcirc("sn-reticle", 64, 44, 16, "none", col, 3),
+              rline("sn-h", 44, 44, 84, 44, col, 2.5),
+              rline("sn-v", 64, 24, 64, 64, col, 2.5)]
+    elif kind == "px_ied":  # roadside IED field with blast mark
+        s += [rpoly("ie-mound", [(12, 96), (26, 76), (64, 70), (102, 76), (116, 96)], dk2, col, 3.5),
+              rpoly("ie-box", [(50, 58), (78, 58), (78, 80), (50, 80)], dk, col, 2.5),
+              rline("ie-wire1", 50, 64, 26, 50, hi, 2.5),
+              rline("ie-wire2", 78, 64, 102, 50, hi, 2.5),
+              rpoly("ie-blast", [(64, 22), (70, 40), (88, 32), (76, 48), (94, 56), (72, 56), (64, 68), (56, 56), (34, 56), (52, 48), (40, 32), (58, 40)], SAND_HI, col, 2),
+              rcirc("ie-core", 64, 46, 6, col, dk, 1.5)]
+    elif kind == "px_manpad":  # MANPADS emplacement on tripod
+        s += [rline("md-leg1", 64, 96, 34, 68, col, 4),
+              rline("md-leg2", 64, 96, 94, 68, col, 4),
+              rline("md-leg3", 64, 96, 64, 64, col, 4),
+              rpoly("md-base", [(44, 96), (84, 96), (90, 104), (38, 104)], dk, col, 2.5),
+              '<g transform="rotate(-38 64 54)">',
+              rpoly("md-tube", [(26, 46), (100, 46), (106, 56), (26, 56)], dk2, col, 3),
+              rpoly("md-nose", [(100, 46), (120, 51), (100, 56)], col, hi, 2),
+              rline("md-band", 60, 46, 60, 56, hi, 2),
+              '</g>',
+              rcirc("md-sight", 52, 36, 7, "none", col, 2.5)]
+    elif kind == "px_scan":  # improvised radar dish on pole
+        s += [rpoly("ra-base", [(40, 92), (88, 92), (94, 102), (34, 102)], dk, col, 3),
+              rline("ra-pole", 64, 92, 64, 52, col, 5),
+              rpoly("ra-dish", [(26, 44), (64, 24), (102, 44), (64, 60)], dk2, col, 3.5),
+              rline("ra-feed", 64, 30, 64, 50, hi, 2.5),
+              rcirc("ra-tip", 64, 28, 4, SAND_HI, col, 1.5),
+              rline("ra-wave1", 96, 24, 110, 16, col, 2.5),
+              rline("ra-wave2", 102, 36, 118, 34, col, 2.5)]
+    return "".join(s)
+
+
 def build_all():
     icons: list[tuple[str, str]] = []
     u_b = [("u_mcv_b", "mcv"), ("u_recon_b", "recon"), ("u_ifv_b", "ifv"), ("u_mbt_b", "mbt"), ("u_how_b", "how"),
@@ -235,6 +480,20 @@ def build_all():
     em_s = (poly([(64, 20), (106, 96), (22, 96)], "#331b11", ORANGE, 4) +
             circ(64, 62, 16, "none", ORANGE, 4) + circ(64, 62, 5, AMBER, AMBER, 2))
     icons.append(("f_1", wrap_svg(em_s, ORANGE)))
+
+    # ProxyForce desert-yellow spray-paint set (px_* keys)
+    px_units = ["px_mcv", "px_gun", "px_rocket", "px_moto", "px_suicide", "px_fpv", "px_rpg", "px_sniper", "px_manpads", "px_tunnel", "px_scud"]
+    px_blds = ["px_cave", "px_gen", "px_cache", "px_dshop", "px_garage", "px_snest", "px_ied", "px_manpad", "px_scan"]
+    for key in px_units:
+        icons.append((key, wrap_svg(spray_unit_body(key), SAND, "#1a1408", "#2e2410")))
+    for key in px_blds:
+        icons.append((key, wrap_svg(spray_bld_body(key), SAND, "#1a1408", "#2e2410")))
+
+    em_p = (rpoly("em-p", [(64, 14), (104, 34), (100, 82), (64, 114), (28, 82), (24, 34)], "#3a2d14", SAND, 4, 2.4) +
+            rline("em-p1", 38, 78, 92, 40, SAND_HI, 4) +
+            rline("em-p2", 40, 44, 90, 82, SAND, 3.5) +
+            rpoly("em-p-star", [(64, 42), (68, 56), (82, 56), (71, 65), (75, 80), (64, 71), (53, 80), (57, 65), (46, 56), (60, 56)], SAND, SAND_HI, 1.5))
+    icons.append(("f_2", wrap_svg(em_p, SAND, "#1a1408", "#2e2410")))
 
     logo_svg = (poly([(22, 84), (64, 20), (106, 84), (90, 84), (64, 44), (38, 84)], "none", CYAN, 6) +
                 circ(64, 72, 10, BLUE, "#ffffff", 2))
