@@ -529,6 +529,7 @@ fn proxyforce_supply_economy() {
     sim.spawn_building(BuildingKind::ProxyGenerator, 0, 14, 10, true).expect("proxy generator");
     sim.spawn_building(BuildingKind::ProxyGenerator, 0, 18, 10, true).expect("second proxy generator");
     sim.recompute_power_and_fog();
+    sim.step(&[Vec::new(), Vec::new()]);
     let with_generators = sim.players[0].income_e_milli;
     assert!(with_generators > hq_only_rate, "diesel generators must raise supply income above HQ baseline");
     let energy = sim.players[0].energy;
