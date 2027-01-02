@@ -8,8 +8,62 @@ use bevy::prelude::*;
 use bevy::color::LinearRgba;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::PrimitiveTopology;
+use bevy::scene::{Scene, SceneRoot};
 
 use crate::rules::defs::{BuildingKind, Faction, UnitKind};
+
+#[derive(Resource, Default, Clone)]
+pub struct GltfModelRegistry {
+    scenes: HashMap<String, Handle<Scene>>,
+}
+
+impl GltfModelRegistry {
+    pub fn unit(&self, kind: UnitKind) -> Option<Handle<Scene>> {
+        self.scenes.get(&format!("unit:{}", kind.def().icon)).cloned()
+    }
+    pub fn building(&self, kind: BuildingKind) -> Option<Handle<Scene>> {
+        self.scenes.get(&format!("bld:{}", kind.def().icon)).cloned()
+    }
+    pub fn len(&self) -> usize { self.scenes.len() }
+    pub fn is_empty(&self) -> bool { self.scenes.is_empty() }
+}
+
+/// Scans `assets/models/units/**` and `assets/models/buildings/**` for GLB
+/// scenes. Files are keyed by their stem so a model named `px_mcv.glb` or
+/// `u_mbt_b.glb` binds to the unit/building sharing that icon key.
+pub fn load_gltf_models(mut commands: Commands, asset_server: Res<AssetServer>) {
+    let mut scenes = HashMap::new();
+    let root = crate::assets::resolve_asset_dir().join("models");
+    for (sub, prefix) in [("units", "unit"), ("buildings", "bld")] {
+        let dir = root.join(sub);
+        collect_gltf_scenes(&dir, &dir, sub, prefix, &asset_server, &mut scenes);
+    }
+    commands.insert_resource(GltfModelRegistry { scenes });
+}
+
+fn collect_gltf_scenes(
+    root: &std::path::Path,
+    dir: &std::path::Path,
+    sub: &str,
+    prefix: &str,
+    asset_server: &AssetServer,
+    out: &mut HashMap<String, Handle<Scene>>,
+) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_gltf_scenes(root, &path, sub, prefix, asset_server, out);
+            continue;
+        }
+        if path.extension().and_then(|e| e.to_str()) != Some("glb") { continue; }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        let Ok(rel) = path.strip_prefix(root) else { continue };
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        let scene: Handle<Scene> = asset_server.load(format!("models/{sub}/{rel}#Scene0"));
+        out.insert(format!("{prefix}:{stem}"), scene);
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {

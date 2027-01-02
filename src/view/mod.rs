@@ -13,6 +13,7 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::mesh::Indices;
 use bevy::math::Affine2;
+use bevy::scene::SceneRoot;
 use bevy::color::LinearRgba;
 
 use crate::core::fog::{EXPLORED, UNSEEN, VISIBLE};
@@ -26,7 +27,7 @@ use crate::session::{
 };
 use crate::sim::{Building, SimEvent, SimWorld};
 
-use models::{lmr_model, ModelCache, Part, Shape, Spinner, TurretPivot};
+use models::{lmr_model, GltfModelRegistry, ModelCache, Part, Shape, Spinner, TurretPivot};
 
 pub const MAP_WORLD: f32 = 96.0;
 
@@ -137,7 +138,7 @@ impl Plugin for ViewPlugin {
             .init_resource::<FxList>()
             .init_resource::<GhostCache>()
             .init_resource::<ModelCache>()
-            .add_systems(Startup, (init_minimap_handle, setup_terrain_materials))
+            .add_systems(Startup, (init_minimap_handle, setup_terrain_materials, models::load_gltf_models))
             .add_systems(PostUpdate, ensure_hierarchy_components.before(bevy::app::ValidateParentHasComponentSystems))
             .add_systems(OnEnter(AppPhase::Match), (ensure_game_sim, setup_match_scene).chain())
             .add_systems(OnExit(AppPhase::Match), teardown_match_scene)
@@ -283,11 +284,14 @@ fn push_quad(pos: &mut Vec<[f32; 3]>, col: &mut Vec<[f32; 4]>, idx: &mut Vec<u32
 const TERRAIN_TILE_REPEAT: f32 = 48.0;
 
 fn tiling_terrain_texture(asset_server: &AssetServer, path: &str) -> Handle<Image> {
-    asset_server.load_with_settings(path, |s: &mut ImageLoaderSettings| {
-        let mut desc = ImageSamplerDescriptor::linear();
-        desc.set_address_mode(ImageAddressMode::Repeat);
-        s.sampler = ImageSampler::Descriptor(desc);
-    })
+    asset_server
+        .load_builder()
+        .with_settings(|s: &mut ImageLoaderSettings| {
+            let mut desc = ImageSamplerDescriptor::linear();
+            desc.set_address_mode(ImageAddressMode::Repeat);
+            s.sampler = ImageSampler::Descriptor(desc);
+        })
+        .load(path)
 }
 
 /// One StandardMaterial per terrain type, textured with the procedural detail
@@ -570,6 +574,7 @@ fn setup_match_scene(
     mut materials: ResMut<Assets<StandardMaterial>>,
     asset_server: Res<AssetServer>,
     terrain_mats: Res<TerrainMaterials>,
+    gltf: Res<GltfModelRegistry>,
 ) {
     set_viewer_team(sim.local_team);
     let world = &sim.world;
@@ -916,7 +921,7 @@ fn setup_match_scene(
 
     // Spawn node crystals immediately so they are present on frame 1.
     let mut vmap = ViewMap::default();
-    spawn_missing_views(world, &mut vmap, &mut commands, &mut meshes, &mut materials, &mut cache);
+    spawn_missing_views(world, &mut vmap, &mut commands, &mut meshes, &mut materials, &mut cache, &gltf);
     for i in 0..world.nodes.len() {
         spawn_node_crystals(world, i, &mut commands, &mut meshes, &mut materials, &mut cache);
     }
@@ -943,7 +948,7 @@ fn scroll_water_uv(
 ) {
     let t = time.elapsed_secs();
     for handle in &water {
-        if let Some(mat) = materials.get_mut(&handle.0) {
+        if let Some(mut mat) = materials.get_mut(&handle.0) {
             mat.uv_transform = Affine2::from_scale_angle_translation(
                 Vec2::splat(TERRAIN_TILE_REPEAT),
                 0.0,
@@ -981,6 +986,7 @@ fn spawn_missing_views(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     cache: &mut ModelCache,
+    gltf: &GltfModelRegistry,
 ) {
     let mut existing_u = std::collections::HashSet::new();
     for u in world.units.iter().flatten() {
@@ -988,7 +994,11 @@ fn spawn_missing_views(
         existing_u.insert(u.id);
         if !vmap.units.contains_key(&u.id) {
             let pos = Vec3::new(u.x as f32 / SUB as f32, model_base_y(world, u.x, u.z, true), u.z as f32 / SUB as f32);
-            let root = cache.build_unit(commands, meshes, materials, u.kind, u.team, pos);
+            let root = if let Some(scene) = gltf.unit(u.kind) {
+                commands.spawn((SceneRoot(scene), Transform::from_translation(pos))).id()
+            } else {
+                cache.build_unit(commands, meshes, materials, u.kind, u.team, pos)
+            };
             commands.entity(root).insert((MatchSceneObject, Transform::from_translation(pos)));
             // Collect turret & spinner child entities via helper using Children after spawn.
             vmap.units.insert(u.id, ViewObj { root, turret: None, spinners: Vec::new(), chassis_yaw: 0.0, kind_disc: unit_disc(u.kind) });
@@ -1002,7 +1012,11 @@ fn spawn_missing_views(
         existing_b.insert(b.id);
         if !vmap.buildings.contains_key(&b.id) {
             let pos = building_world_pos(world, b);
-            let root = cache.build_building(commands, meshes, materials, b.kind, b.team, pos);
+            let root = if let Some(scene) = gltf.building(b.kind) {
+                commands.spawn((SceneRoot(scene), Transform::from_translation(pos))).id()
+            } else {
+                cache.build_building(commands, meshes, materials, b.kind, b.team, pos)
+            };
             commands.entity(root).insert(MatchSceneObject);
             vmap.buildings.insert(b.id, ViewObj { root, turret: None, spinners: Vec::new(), chassis_yaw: 0.0, kind_disc: b.kind as u32 });
         }
@@ -1038,20 +1052,22 @@ fn sync_units_and_buildings(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut transforms: Query<&mut Transform, Without<RtsCamera>>,
     children_q: Query<&Children>,
+    name_q: Query<&Name>,
     turret_q: Query<(), With<TurretPivot>>,
     spinner_q: Query<&Spinner>,
     local_sel: Res<LocalSelection>,
+    gltf: Res<GltfModelRegistry>,
 ) {
     let world = &sim.world;
     let local_team = sim.local_team;
-    spawn_missing_views(world, &mut vmap, &mut commands, &mut meshes, &mut materials, &mut cache);
+    spawn_missing_views(world, &mut vmap, &mut commands, &mut meshes, &mut materials, &mut cache, &gltf);
 
     // Bind turret & spinner child handles once per newly created root.
     let missing_links: Vec<(u32, Entity)> = vmap.units.iter()
         .filter(|(_, v)| v.turret.is_none() && v.spinners.is_empty())
         .map(|(&id, v)| (id, v.root)).collect();
     for (id, root) in missing_links {
-        if let Some((tur, spins)) = find_sub_entities(root, &children_q, &turret_q, &spinner_q) {
+        if let Some((tur, spins)) = find_sub_entities(root, &mut commands, &children_q, &name_q, &turret_q, &spinner_q) {
             if let Some(v) = vmap.units.get_mut(&id) { v.turret = tur; v.spinners = spins; }
         }
     }
@@ -1059,7 +1075,7 @@ fn sync_units_and_buildings(
         .filter(|(_, v)| v.turret.is_none() && v.spinners.is_empty())
         .map(|(&id, v)| (id, v.root)).collect();
     for (id, root) in missing_b_links {
-        if let Some((tur, spins)) = find_sub_entities(root, &children_q, &turret_q, &spinner_q) {
+        if let Some((tur, spins)) = find_sub_entities(root, &mut commands, &children_q, &name_q, &turret_q, &spinner_q) {
             if let Some(v) = vmap.buildings.get_mut(&id) { v.turret = tur; v.spinners = spins; }
         }
     }
@@ -1127,7 +1143,9 @@ fn sync_units_and_buildings(
 
 fn find_sub_entities(
     root: Entity,
+    commands: &mut Commands,
     children_q: &Query<&Children>,
+    name_q: &Query<&Name>,
     turret_q: &Query<(), With<TurretPivot>>,
     spinner_q: &Query<&Spinner>,
 ) -> Option<(Option<Entity>, Vec<Entity>)> {
@@ -1135,7 +1153,9 @@ fn find_sub_entities(
     let mut spins = Vec::new();
     fn recurse(
         e: Entity,
+        commands: &mut Commands,
         children_q: &Query<&Children>,
+        name_q: &Query<&Name>,
         turret_q: &Query<(), With<TurretPivot>>,
         spinner_q: &Query<&Spinner>,
         tur: &mut Option<Entity>,
@@ -1146,12 +1166,32 @@ fn find_sub_entities(
         if let Ok(ch) = children_q.get(e) {
             for &c in ch {
                 if tur.is_none() && turret_q.get(c).is_ok() { *tur = Some(c); }
-                if spinner_q.get(c).is_ok() { spins.push(c); }
-                recurse(c, children_q, turret_q, spinner_q, tur, spins, depth + 1);
+                let mut has_spinner = spinner_q.get(c).is_ok();
+                if has_spinner { spins.push(c); }
+                if let Ok(name) = name_q.get(c) {
+                    let n = name.as_str();
+                    if tur.is_none() && n.eq_ignore_ascii_case("turret") {
+                        commands.entity(c).insert(TurretPivot);
+                        *tur = Some(c);
+                    }
+                    if !has_spinner {
+                        if n.eq_ignore_ascii_case("radar") {
+                            commands.entity(c).insert(Spinner::Radar);
+                            spins.push(c);
+                            has_spinner = true;
+                        } else if n.to_ascii_lowercase().starts_with("rotor") {
+                            commands.entity(c).insert(Spinner::Rotor);
+                            spins.push(c);
+                            has_spinner = true;
+                        }
+                    }
+                }
+                let _ = has_spinner;
+                recurse(c, commands, children_q, name_q, turret_q, spinner_q, tur, spins, depth + 1);
             }
         }
     }
-    recurse(root, children_q, turret_q, spinner_q, &mut tur, &mut spins, 0);
+    recurse(root, commands, children_q, name_q, turret_q, spinner_q, &mut tur, &mut spins, 0);
     Some((tur, spins))
 }
 
