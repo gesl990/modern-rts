@@ -21,6 +21,8 @@ pub enum Cmd {
     RepairBuilding { building_id: u32 },
     /// Support power: 0 = EMP electromagnetic suppression pulse, 1 = high-altitude recon sweep.
     SupportPower { power: u8, x: i32, z: i32 },
+    /// ProxyForce tunnel network: link two cells (at most 20 cells apart, 3 links per team, 200 supply).
+    BuildTunnel { from_x: i32, from_z: i32, to_x: i32, to_z: i32 },
 }
 
 /// Per-unit behavior state machine. Waypoints are packed `(x << 8) | z` cell indices.
@@ -31,6 +33,8 @@ pub enum Order {
     Move { waypoints: Vec<u16>, goal_x: i32, goal_z: i32, attack_move: bool },
     Attack { target: u32, pursue: bool },
     AttackGround { x: i64, z: i64 },
+    /// ProxyForce tunnel raiders: disappear into the tunnel network and surface at the exit cell.
+    UseTunnel { exit_x: i32, exit_z: i32 },
 }
 
 pub fn pack_cell(x: i32, z: i32) -> u16 {

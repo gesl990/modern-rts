@@ -249,6 +249,22 @@ impl SimWorld {
             let mut pursue = false;
             match u.order.clone() {
                 Order::Idle | Order::Hold => {}
+                Order::UseTunnel { exit_x, exit_z } => {
+                    if u.kind == UnitKind::ProxyTunnelRaiders {
+                        let ex = exit_x.clamp(1, MAP_W as i32 - 2);
+                        let ez = exit_z.clamp(1, MAP_H as i32 - 2);
+                        if self.grid.ground_passable(ex, ez) {
+                            self.clear_unit_occ(u.id);
+                            u.x = sub_from_cell(ex);
+                            u.z = sub_from_cell(ez);
+                            u.prev_x = u.x;
+                            u.prev_z = u.z;
+                            let idx = self.grid.idx(ex, ez);
+                            if self.grid.ground_occ[idx] == 0 { self.grid.ground_occ[idx] = u.id; }
+                        }
+                    }
+                    u.order = Order::Idle;
+                }
                 Order::Attack { target, pursue: p } => {
                     if self.can_engage_target(u.team, &w, target).is_some() {
                         desired_target = Some(target);
@@ -457,6 +473,34 @@ impl SimWorld {
                 self.events.push(SimEvent::Shot { sx, sz, tx, tz, salt: 20, talt: 30, team, kind: WeaponKind::LmrSwarm });
             }
             _ => {}
+        }
+    }
+
+    /// ProxyForce roadside IED fields: every 40 ticks each completed field damages hostile
+    /// ground units within 3 cells for 10% of their max HP. APS cannot intercept it.
+    pub fn update_ied_fields(&mut self) {
+        if self.tick % super::IED_PERIOD != 0 { return; }
+        let fields: Vec<(u8, i64, i64)> = self.buildings.iter().flatten()
+            .filter(|b| b.kind == BuildingKind::ProxyIedField && b.completed() && b.hp > 0 && b.emp_ticks == 0)
+            .map(|b| { let (x, z) = b.center_sub(); (b.team, x, z) })
+            .collect();
+        if fields.is_empty() { return; }
+        let r2 = range_sq(super::IED_RADIUS);
+        let teams = self.teams.clone();
+        let mut hits: Vec<(u32, i32)> = Vec::new();
+        for (team, fx, fz) in fields {
+            for u in self.units.iter().flatten() {
+                if u.air || u.hp <= 0 || u.team == team { continue; }
+                if teams.get(u.team as usize) == teams.get(team as usize) { continue; }
+                if dist_sq(u.x, u.z, fx, fz) > r2 { continue; }
+                let dmg = (u.kind.def().max_hp / 10).max(1);
+                hits.push((u.id, dmg));
+            }
+        }
+        for (id, dmg) in hits {
+            if let Some(u) = self.units.get_mut(id as usize).and_then(|s| s.as_mut()) {
+                u.hp -= dmg;
+            }
         }
     }
 

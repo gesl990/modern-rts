@@ -196,6 +196,22 @@ pub struct ResourceNode {
     pub cap_team: i8,
 }
 
+/// ProxyForce tunnel link between two cells; at most `TUNNEL_MAX_LINKS` per team.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TunnelLink {
+    pub from_x: i32,
+    pub from_z: i32,
+    pub to_x: i32,
+    pub to_z: i32,
+    pub team: u8,
+}
+
+pub const TUNNEL_MAX_LINKS: usize = 3;
+pub const TUNNEL_MAX_RANGE: i32 = 20;
+pub const TUNNEL_COST_E: i64 = 200;
+pub const IED_RADIUS: u32 = 3;
+pub const IED_PERIOD: u32 = 40;
+
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct BattleStats {
     pub units_produced: u32,
@@ -255,6 +271,8 @@ pub struct SimWorld {
     pub lmrs: Vec<Option<Lmr>>,         // separate array indexed by slot, Lmr.id unique object ID
     pub projectiles: Vec<Projectile>,
     pub nodes: Vec<ResourceNode>,
+    #[serde(default)]
+    pub tunnel_links: Vec<TunnelLink>,
     #[serde(skip)]
     pub events: Vec<SimEvent>,
     pub winner: Option<u8>,
@@ -323,6 +341,7 @@ impl SimWorld {
             lmrs: Vec::new(),
             projectiles: Vec::new(),
             nodes: Vec::new(),
+            tunnel_links: Vec::new(),
             events: Vec::new(),
             winner: None,
             game_over: false,
@@ -332,12 +351,24 @@ impl SimWorld {
             let (sx, sz) = sim.spawn_positions[team as usize];
             sim.spawn_building(hq_for_faction(sim.players[team as usize].faction), team, sx - 1, sz - 1, true);
             let off = if sx < MAP_W as i32 / 2 { 4 } else { -4 };
-            // Only give starting MCV when faction matches the unit type, spawn faction-correct MCV explicitly.
-            let mcv = if sim.players[team as usize].faction == Faction::IronPact { UnitKind::BrigadeMcv } else { UnitKind::SwarmMcv };
+            let faction = sim.players[team as usize].faction;
+            let mcv = match faction {
+                Faction::IronPact => UnitKind::BrigadeMcv,
+                Faction::AutoSwarm => UnitKind::SwarmMcv,
+                Faction::ProxyForce => UnitKind::ProxyCommandTruck,
+            };
             sim.spawn_unit_near(mcv, team, sx + off, sz + 3);
             // Starting escort/recon units so command & combat work from second 0.
-            let u1 = if sim.players[team as usize].faction == Faction::IronPact { UnitKind::BrigadeIfv } else { UnitKind::SwarmUgv };
-            let u2 = if sim.players[team as usize].faction == Faction::IronPact { UnitKind::BrigadeRecon } else { UnitKind::SwarmRecon };
+            let u1 = match faction {
+                Faction::IronPact => UnitKind::BrigadeIfv,
+                Faction::AutoSwarm => UnitKind::SwarmUgv,
+                Faction::ProxyForce => UnitKind::ProxyGunTruck,
+            };
+            let u2 = match faction {
+                Faction::IronPact => UnitKind::BrigadeRecon,
+                Faction::AutoSwarm => UnitKind::SwarmRecon,
+                Faction::ProxyForce => UnitKind::ProxyMotorbike,
+            };
             sim.spawn_unit_near(u1, team, sx + off, sz - 2);
             sim.spawn_unit_near(u2, team, sx + off + 1, sz + 1);
         }
@@ -561,6 +592,8 @@ impl SimWorld {
         self.update_jamming_and_timers();
         // 5. Unit orders, movement & firing.
         self.update_units();
+        // 5b. ProxyForce roadside IED field passive damage.
+        self.update_ied_fields();
         // 6. Loitering munitions FSM.
         self.update_lmrs();
         // 7. Projectiles, air-defense interception & tank APS.
@@ -793,6 +826,19 @@ impl SimWorld {
                         self.events.push(SimEvent::ReconPulse { x: sx, z: sz, team });
                     }
                 }
+            }
+            Cmd::BuildTunnel { from_x, from_z, to_x, to_z } => {
+                let in_bounds = |x: i32, z: i32| x >= 1 && z >= 1 && x < MAP_W as i32 - 1 && z < MAP_H as i32 - 1;
+                if !in_bounds(*from_x, *from_z) || !in_bounds(*to_x, *to_z) { return; }
+                if !self.grid.ground_passable(*from_x, *from_z) || !self.grid.ground_passable(*to_x, *to_z) { return; }
+                let dx = (*to_x - *from_x) as i64;
+                let dz = (*to_z - *from_z) as i64;
+                if dx * dx + dz * dz > (TUNNEL_MAX_RANGE as i64) * (TUNNEL_MAX_RANGE as i64) { return; }
+                let owned = self.tunnel_links.iter().filter(|l| l.team == team).count();
+                if owned >= TUNNEL_MAX_LINKS { return; }
+                if self.players[team as usize].energy < TUNNEL_COST_E { return; }
+                self.players[team as usize].energy -= TUNNEL_COST_E;
+                self.tunnel_links.push(TunnelLink { from_x: *from_x, from_z: *from_z, to_x: *to_x, to_z: *to_z, team });
             }
         }
     }
@@ -1127,6 +1173,7 @@ impl SimWorld {
                     }
                     Order::Attack { target, pursue } => { h.write_u32(4); h.write_u32(*target); h.write_u32(*pursue as u32); }
                     Order::AttackGround { x, z } => { h.write_u32(5); h.write_i64(*x); h.write_i64(*z); }
+                    Order::UseTunnel { exit_x, exit_z } => { h.write_u32(6); h.write_u32(*exit_x as u32); h.write_u32(*exit_z as u32); }
                 }
             }
         }
@@ -1155,6 +1202,11 @@ impl SimWorld {
         for n in &self.nodes {
             h.write_u32(n.owner as u32); h.write_u32(n.cap_progress as u32);
             h.write_u32(n.is_compute as u32); h.write_i64(n.cap_team as i64);
+        }
+        for l in &self.tunnel_links {
+            h.write_u32(l.team as u32);
+            h.write_i64(l.from_x as i64); h.write_i64(l.from_z as i64);
+            h.write_i64(l.to_x as i64); h.write_i64(l.to_z as i64);
         }
         h.finish()
     }

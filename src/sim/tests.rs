@@ -492,3 +492,91 @@ fn rally_points_require_owned_completed_producers() {
     world.apply_cmd(0, &Cmd::SetRally { building_id: factory, x: 30, z: 30 });
     assert_eq!(original(&world, factory), (30, 30));
 }
+
+fn proxyforce_bare_sim(enemy: Faction) -> SimWorld {
+    let cfg = super::MatchConfig {
+        map_id: 0,
+        factions: [Faction::ProxyForce, enemy],
+        ai_enabled: [false, false],
+        difficulty: 1,
+        seed: 7,
+    };
+    let mut sim = SimWorld::new(cfg);
+    sim.units = vec![None];
+    sim.buildings = vec![None];
+    sim.grid = crate::core::grid::Grid::new(0);
+    sim.players[0].energy = 100_000;
+    sim.players[0].compute = 100_000;
+    sim.players[1].energy = 100_000;
+    sim.players[1].compute = 100_000;
+    // Far-corner command posts keep both sides alive without interfering with test geometry.
+    sim.spawn_building(BuildingKind::ProxyCave, 0, 2, 2, true);
+    sim.spawn_building(BuildingKind::BrigadeHq, 1, 90, 90, true);
+    sim.recompute_power_and_fog();
+    sim
+}
+
+#[test]
+fn proxyforce_supply_economy() {
+    let mut sim = proxyforce_bare_sim(Faction::IronPact);
+    sim.players[0].energy = 0;
+    let before = sim.players[0].energy;
+    for _ in 0..20 { sim.step(&[Vec::new(), Vec::new()]); }
+    assert!(sim.players[0].energy > before, "ProxyForce supply must accumulate from the command bunker");
+    let hq_only_rate = sim.players[0].income_e_milli;
+    assert!(hq_only_rate > 0, "command bunker should produce supply income");
+
+    sim.spawn_building(BuildingKind::ProxyGenerator, 0, 14, 10, true).expect("proxy generator");
+    sim.spawn_building(BuildingKind::ProxyGenerator, 0, 18, 10, true).expect("second proxy generator");
+    sim.recompute_power_and_fog();
+    let with_generators = sim.players[0].income_e_milli;
+    assert!(with_generators > hq_only_rate, "diesel generators must raise supply income above HQ baseline");
+    let energy = sim.players[0].energy;
+    for _ in 0..20 { sim.step(&[Vec::new(), Vec::new()]); }
+    assert!(sim.players[0].energy > energy, "supply keeps growing with generators online");
+}
+
+#[test]
+fn tunnel_network_displacement() {
+    let mut sim = proxyforce_bare_sim(Faction::IronPact);
+    let (from, to) = ((5, 5), (25, 5));
+    assert!(sim.grid.ground_passable(from.0, from.1) && sim.grid.ground_passable(to.0, to.1), "test cells must be passable");
+    let energy_before = sim.players[0].energy;
+    sim.apply_cmd(0, &Cmd::BuildTunnel { from_x: from.0, from_z: from.1, to_x: to.0, to_z: to.1 });
+    assert_eq!(sim.tunnel_links.len(), 1, "valid tunnel link is recorded");
+    assert_eq!(sim.players[0].energy, energy_before - super::TUNNEL_COST_E, "tunnel costs supply");
+    // Links beyond 20 cells are rejected without charge.
+    sim.apply_cmd(0, &Cmd::BuildTunnel { from_x: from.0, from_z: from.1, to_x: 30, to_z: 5 });
+    assert_eq!(sim.tunnel_links.len(), 1);
+    assert_eq!(sim.players[0].energy, energy_before - super::TUNNEL_COST_E);
+    // At most three links per team.
+    sim.apply_cmd(0, &Cmd::BuildTunnel { from_x: 10, from_z: 10, to_x: 20, to_z: 10 });
+    sim.apply_cmd(0, &Cmd::BuildTunnel { from_x: 12, from_z: 12, to_x: 22, to_z: 12 });
+    sim.apply_cmd(0, &Cmd::BuildTunnel { from_x: 14, from_z: 14, to_x: 24, to_z: 14 });
+    assert_eq!(sim.tunnel_links.len(), super::TUNNEL_MAX_LINKS);
+
+    let raider = sim.spawn_unit(UnitKind::ProxyTunnelRaiders, 0, sub_from_cell(from.0), sub_from_cell(from.1));
+    let hp_before = sim.unit(raider).unwrap().hp;
+    if let Some(u) = sim.units[raider as usize].as_mut() {
+        u.order = Order::UseTunnel { exit_x: to.0, exit_z: to.1 };
+    }
+    for _ in 0..5 { sim.step(&[Vec::new(), Vec::new()]); }
+    let u = sim.unit(raider).expect("raider survives the tunnel move");
+    assert_eq!((u.x, u.z), (sub_from_cell(to.0), sub_from_cell(to.1)), "raider surfaces at the exit cell");
+    assert_eq!(u.hp, hp_before, "tunnel travel preserves HP and identity");
+    assert_eq!(u.order, Order::Idle);
+}
+
+#[test]
+fn ied_field_passive_damage() {
+    let mut sim = proxyforce_bare_sim(Faction::IronPact);
+    sim.spawn_building(BuildingKind::ProxyIedField, 0, 30, 30, true).expect("ied field");
+    let tank = sim.spawn_unit(UnitKind::BrigadeMbt, 1, sub_from_cell(32), sub_from_cell(32));
+    let max_hp = UnitKind::BrigadeMbt.def().max_hp;
+    if let Some(u) = sim.units[tank as usize].as_mut() { u.reload = 100_000; }
+    let before = sim.unit(tank).unwrap().hp;
+    for _ in 0..200 { sim.step(&[Vec::new(), Vec::new()]); }
+    let after = sim.unit(tank).map(|u| u.hp).unwrap_or(0);
+    assert!(after <= before - max_hp / 5, "IED field must deal at least 20% max HP in 200 ticks: before={before} after={after}");
+    assert!(after > 0, "the tank should survive five IED strikes");
+}

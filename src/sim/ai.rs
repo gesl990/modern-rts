@@ -32,16 +32,30 @@ impl SimWorld {
         let ew = match faction { Faction::IronPact => BuildingKind::EwStation, Faction::AutoSwarm => BuildingKind::JammerNode, Faction::ProxyForce => BuildingKind::ProxyIedField };
 
         let mins = (self.tick as u32 / 3600) as usize; // +1 desired tier every 3 minutes
-        let wants: Vec<(BuildingKind, usize)> = vec![
-            (e_plant, (2 + mins / 2).min(5)),
-            (c_plant, (1 + mins / 2).min(4)),
-            (f1, (1 + (self.tick as usize / 5200)).min(3)),
-            (radar, 1),
-            (ciws, (1 + mins / 3).min(3)),
-            (f2, 1 + (self.tick as usize / 7000).min(1)),
-            (laser, (1 + mins / 4).min(2)),
-            (ew, 1),
-        ];
+        let wants: Vec<(BuildingKind, usize)> = if faction == Faction::ProxyForce {
+            // ProxyForce build order: generators → garage → drone shop → tunnel → IED → MANPADS → radar.
+            vec![
+                (BuildingKind::ProxyGenerator, 2 + mins / 2),
+                (BuildingKind::ProxyGarage, 1 + mins / 3),
+                (BuildingKind::ProxyDroneShop, 1 + mins / 3),
+                (BuildingKind::ProxyTunnel, 1),
+                (BuildingKind::ProxyIedField, 2),
+                (BuildingKind::ProxyManpad, 1 + mins / 4),
+                (BuildingKind::ProxyCachePit, 1),
+                (BuildingKind::ProxyScanner, 1),
+            ]
+        } else {
+            vec![
+                (e_plant, (2 + mins / 2).min(5)),
+                (c_plant, (1 + mins / 2).min(4)),
+                (f1, (1 + (self.tick as usize / 5200)).min(3)),
+                (radar, 1),
+                (ciws, (1 + mins / 3).min(3)),
+                (f2, 1 + (self.tick as usize / 7000).min(1)),
+                (laser, (1 + mins / 4).min(2)),
+                (ew, 1),
+            ]
+        };
         for &(kind, want) in &wants {
             if self.count_buildings(t, kind, true) >= want { continue; }
             let d = kind.def();
@@ -73,10 +87,7 @@ impl SimWorld {
                 (BuildingKind::DroneAssembly, &[UnitKind::SwarmUgv, UnitKind::SwarmLmr, UnitKind::SwarmUgv, UnitKind::SwarmCiws, UnitKind::SwarmRocket, UnitKind::SwarmHeavy, UnitKind::SwarmLmr] as &[UnitKind]),
                 (BuildingKind::AeroHive, &[UnitKind::SwarmFpv, UnitKind::SwarmBomber, UnitKind::SwarmFpv, UnitKind::SwarmJammer, UnitKind::SwarmFpv]),
             ],
-            Faction::ProxyForce => vec![
-                (BuildingKind::ProxyGarage, &[UnitKind::ProxyGunTruck, UnitKind::ProxyRocketTruck, UnitKind::ProxyGunTruck, UnitKind::ProxyManpads, UnitKind::ProxyRocketTruck] as &[UnitKind]),
-                (BuildingKind::ProxyDroneShop, &[UnitKind::ProxySuicideDrone, UnitKind::ProxyFpvTeam, UnitKind::ProxySuicideDrone, UnitKind::ProxyFpvTeam]),
-            ],
+            Faction::ProxyForce => Vec::new(),
         };
         for (bkind, pool) in pools {
             // Find producers of this kind with open queue slots; queue one unit each.
@@ -94,6 +105,26 @@ impl SimWorld {
                 }
                 let idx = ((self.tick / 20) as usize + bid as usize) % pool.len();
                 self.apply_cmd(t, &Cmd::QueueUnit { unit: pool[idx] });
+            }
+        }
+        if faction == Faction::ProxyForce {
+            // Deterministic 10-slot mix: 60% gun/rocket trucks, 30% suicide drones, 10% motorbikes.
+            let cycle = [
+                UnitKind::ProxyGunTruck, UnitKind::ProxyRocketTruck, UnitKind::ProxySuicideDrone,
+                UnitKind::ProxyGunTruck, UnitKind::ProxyRocketTruck, UnitKind::ProxyGunTruck,
+                UnitKind::ProxySuicideDrone, UnitKind::ProxyRocketTruck, UnitKind::ProxySuicideDrone,
+                UnitKind::ProxyMotorbike,
+            ];
+            let idx = ((self.tick / 20) as usize + team * 3) % cycle.len();
+            for offset in 0..2 {
+                let want = cycle[(idx + offset) % cycle.len()];
+                let producer_ready = self.buildings.iter().flatten().any(|b| {
+                    b.team == t && b.completed() && b.emp_ticks == 0
+                        && want.def().producers.contains(&b.kind) && b.queue.len() < 3
+                });
+                if producer_ready && self.players[team].energy >= want.def().cost_e as i64 + 80 {
+                    self.apply_cmd(t, &Cmd::QueueUnit { unit: want });
+                }
             }
         }
 
@@ -172,6 +203,33 @@ impl SimWorld {
                 self.apply_cmd(t, &Cmd::Attack { units: all, target });
             }
             return;
+        }
+
+        // ProxyForce tunnel network: dig a forward link and push idle raiders through it.
+        if faction == Faction::ProxyForce {
+            let tunnel = self.buildings.iter().flatten()
+                .find(|b| b.team == t && b.kind == BuildingKind::ProxyTunnel && b.completed())
+                .map(|b| (b.x, b.z));
+            if let Some((tx, tz)) = tunnel {
+                let existing = self.tunnel_links.iter().find(|l| l.team == t).copied();
+                if existing.is_none() && self.tick % 200 == 0 && self.players[team].energy >= super::TUNNEL_COST_E + 300 {
+                    let dx = (enemy_spawn.0 - tx).signum();
+                    let dz = (enemy_spawn.1 - tz).signum();
+                    let (mut gx, mut gz) = (tx + dx * 12, tz + dz * 12);
+                    if let Some((nx, nz)) = self.grid.nearest_ground_cell(gx, gz, 6) { gx = nx; gz = nz; }
+                    self.apply_cmd(t, &Cmd::BuildTunnel { from_x: tx, from_z: tz, to_x: gx, to_z: gz });
+                }
+                if let Some(link) = self.tunnel_links.iter().find(|l| l.team == t).copied() {
+                    let raiders: Vec<u32> = self.units.iter().flatten()
+                        .filter(|u| u.team == t && u.kind == UnitKind::ProxyTunnelRaiders && matches!(u.order, Order::Idle))
+                        .map(|u| u.id).collect();
+                    for rid in raiders {
+                        if let Some(slot) = self.units.get_mut(rid as usize).and_then(|s| s.as_mut()) {
+                            slot.order = Order::UseTunnel { exit_x: link.to_x, exit_z: link.to_z };
+                        }
+                    }
+                }
+            }
         }
 
         // Keep recon drones forward of enemy positions (feeds BVR kill chain & spots stealth).
