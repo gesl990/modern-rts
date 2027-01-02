@@ -48,3 +48,12 @@ jobs:
       - name: Run double-click selection test
         if: github.ref == 'refs/heads/main'
         run: cargo test --locked --lib double_click_same_kind_selection
+      - name: Run ProxyForce economy test
+        if: github.ref == 'refs/heads/main'
+        run: cargo test --locked --lib proxyforce_supply_economy
+      - name: Run tunnel displacement test
+        if: github.ref == 'refs/heads/main'
+        run: cargo test --locked --lib tunnel_network_displacement
+      - name: Run IED field passive damage test
+        if: github.ref == 'refs/heads/main'
+        run: cargo test --locked --lib ied_field_passive_damage
