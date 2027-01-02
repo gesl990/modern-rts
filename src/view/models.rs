@@ -60,7 +60,7 @@ fn collect_gltf_scenes(
         let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else { continue };
         let Ok(rel) = path.strip_prefix(root) else { continue };
         let rel = rel.to_string_lossy().replace('\\', "/");
-        let scene: Handle<Scene> = asset_server.load(format!("models/{sub}/{rel}#Scene0"));
+        let scene: Handle<WorldAsset> = asset_server.load(GltfAssetLabel::Scene(0).from_asset(format!("models/{sub}/{rel}")));
         out.insert(format!("{prefix}:{stem}"), scene);
     }
 }
