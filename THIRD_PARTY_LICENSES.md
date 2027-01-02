@@ -18,7 +18,8 @@
 |---|---|---|
 | `assets/icons/`（含 `svg/`） | `tools/generate_tactical_icons.py` | 战术线框图标与 ProxyForce 沙漠黄喷漆风 `px_*` 图标 |
 | `assets/ui/icons/` | `tools/generate_industry_icons.py` | 早期工业风界面图标（纯标准库绘制） |
-| `assets/models/glb/` | `tools/generate_models_glb.py` | 低多边形 GLB 模型（纯几何体拼装） |
+| `assets/models/glb/` | `tools/generate_models_glb.py` | 早期低多边形 GLB 模型（纯几何体拼装） |
+| `assets/models/units/`、`assets/models/buildings/` | `tools/generate_faction_models.py` | 三阵营 62 个详细军事装备 GLB 模型（坦克/步战车/自行火炮/火箭炮/无人机/武装皮卡/步兵武器组/基地设施，纯几何体拼装） |
 | `assets/audio/` | `tools/generate_audio_dsp.py` | DSP 合成音效与 BGM |
 | `assets/fx/` | `tools/generate_art.py` | 爆炸与弹道特效贴图 |
 | `assets/terrain/` | `tools/generate_terrain.py` | 小地图与地形预览图 |

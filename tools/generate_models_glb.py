@@ -98,8 +98,10 @@ class Builder:
         for i in range(seg):
             j = (i + 1) % seg
             self._quad(mat, ring0[i], ring1[i], ring1[j], ring0[j])
-            self._tri(mat, tc, ring1[i], ring1[j], (0, 1, 0))
-            self._tri(mat, bc, ring0[j], ring0[i], (0, -1, 0))
+            # Caps must wind counter-clockwise when viewed from outside so
+            # backface culling keeps the end faces visible.
+            self._tri(mat, tc, ring1[j], ring1[i], (0, 1, 0))
+            self._tri(mat, bc, ring0[i], ring0[j], (0, -1, 0))
 
     def write_glb(self, path: Path):
         bin_data = bytearray()

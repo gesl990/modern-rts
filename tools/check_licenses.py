@@ -18,6 +18,8 @@ GENERATED_DIRS = (
     "assets/icons/",
     "assets/ui/icons/",
     "assets/models/glb/",
+    "assets/models/units/",
+    "assets/models/buildings/",
     "assets/audio/",
     "assets/fx/",
     "assets/terrain/",
